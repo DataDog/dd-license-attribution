@@ -1534,6 +1534,7 @@ def test_gopkg_only_root_project_matches_case_insensitively(
     "ImportPath": "github.com/DataDog/my-repo",
     "Module": {
         "Path": "github.com/DataDog/my-repo",
+        "Main": true,
         "Version": "v1.0.0",
         "Dir": "/cache/DataDog/my-repo"
     }
@@ -2804,4 +2805,277 @@ def test_gopkg_only_root_project_prefers_exact_match_over_case_only_dependency(
         ["go", "list", "-json", "all"],
         cwd="org_Repo",
         env={"GOTOOLCHAIN": "auto"},
+    )
+
+
+def test_gopkg_only_root_project_fallback_excludes_case_only_dependency(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    """Repository ONLY_ROOT_PROJECT case-insensitive fallback selects only Main modules, excluding case-only deps."""
+    mock_source_code_manager = mocker.Mock()
+    mock_source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/REPO",
+        None,
+    )
+    strategy = GoPkgMetadataCollectionStrategy(
+        "https://github.com/org/REPO",
+        mock_source_code_manager,
+        ProjectScope.ONLY_ROOT_PROJECT,
+    )
+    mock_source_code_manager.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/REPO",
+        branch="main",
+        local_root_path="cache_dir/org_REPO",
+        local_full_path="cache_dir/org_REPO",
+    )
+    mock_walk_directory = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.walk_directory",
+        return_value=[("org_REPO", [], ["go.mod"])],
+    )
+    mock_open_file = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
+        return_value="module github.com/org/Repo",
+    )
+    deps_list_json = """
+{
+    "ImportPath": "github.com/org/Repo",
+    "Module": {
+        "Path": "github.com/org/Repo",
+        "Main": true,
+        "Dir": "/cache/org/Repo"
+    }
+}
+{
+    "ImportPath": "github.com/org/repo/client",
+    "Module": {
+        "Path": "github.com/org/repo",
+        "Version": "v1.0.0",
+        "Dir": "/go/pkg/mod/github.com/org/repo@v1.0.0"
+    }
+}"""
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value=deps_list_json,
+    )
+    initial_metadata = [
+        Metadata(
+            name="github.com/org/REPO",
+            origin="https://github.com/org/REPO",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            version=None,
+            copyright=["Org, Inc."],
+        ),
+    ]
+
+    result = strategy.augment_metadata(initial_metadata)
+
+    assert result == [
+        Metadata(
+            name="github.com/org/Repo",
+            origin="https://github.com/org/Repo",
+            local_src_path="/cache/org/Repo",
+            license=["Apache-2.0"],
+            version=None,
+            copyright=["Org, Inc."],
+        ),
+    ]
+    mock_source_code_manager.get_canonical_urls.assert_called_once_with(
+        "https://github.com/org/REPO"
+    )
+    mock_source_code_manager.get_code.assert_called_once_with(
+        "https://github.com/org/REPO"
+    )
+    mock_walk_directory.assert_called_once_with("cache_dir/org_REPO")
+    mock_open_file.assert_called_once_with("org_REPO/go.mod")
+    mock_output_from_command.assert_called_once_with(
+        ["go", "list", "-json", "all"],
+        cwd="org_REPO",
+        env={"GOTOOLCHAIN": "auto"},
+    )
+
+
+def test_gopkg_only_root_project_ignores_exact_case_non_main_dependency_in_favor_of_main_module(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    """Repository ONLY_ROOT_PROJECT matches the Main module even when a non-Main dep matches seed casing exactly."""
+    mock_source_code_manager = mocker.Mock()
+    mock_source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        None,
+    )
+    strategy = GoPkgMetadataCollectionStrategy(
+        "https://github.com/org/repo",
+        mock_source_code_manager,
+        ProjectScope.ONLY_ROOT_PROJECT,
+    )
+    mock_source_code_manager.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path="cache_dir/org_repo",
+        local_full_path="cache_dir/org_repo",
+    )
+    mock_walk_directory = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.walk_directory",
+        return_value=[("org_repo", [], ["go.mod"])],
+    )
+    mock_open_file = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
+        return_value="module github.com/org/Repo",
+    )
+    deps_list_json = """
+{
+    "ImportPath": "github.com/org/Repo",
+    "Module": {
+        "Path": "github.com/org/Repo",
+        "Main": true,
+        "Dir": "/cache/org/Repo"
+    }
+}
+{
+    "ImportPath": "github.com/org/repo/client",
+    "Module": {
+        "Path": "github.com/org/repo",
+        "Version": "v1.0.0",
+        "Dir": "/go/pkg/mod/github.com/org/repo@v1.0.0"
+    }
+}"""
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value=deps_list_json,
+    )
+    initial_metadata = [
+        Metadata(
+            name="github.com/org/repo",
+            origin="https://github.com/org/repo",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            version=None,
+            copyright=["Org, Inc."],
+        ),
+    ]
+
+    result = strategy.augment_metadata(initial_metadata)
+
+    assert result == [
+        Metadata(
+            name="github.com/org/Repo",
+            origin="https://github.com/org/Repo",
+            local_src_path="/cache/org/Repo",
+            license=["Apache-2.0"],
+            version=None,
+            copyright=["Org, Inc."],
+        ),
+    ]
+    mock_source_code_manager.get_canonical_urls.assert_called_once_with(
+        "https://github.com/org/repo"
+    )
+    mock_source_code_manager.get_code.assert_called_once_with(
+        "https://github.com/org/repo"
+    )
+    mock_walk_directory.assert_called_once_with("cache_dir/org_repo")
+    mock_open_file.assert_called_once_with("org_repo/go.mod")
+    mock_output_from_command.assert_called_once_with(
+        ["go", "list", "-json", "all"],
+        cwd="org_repo",
+        env={"GOTOOLCHAIN": "auto"},
+    )
+
+
+def test_gopkg_only_root_project_prefers_exact_main_module_over_case_variant_main_module(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    """When multiple Main modules differ only by case, repository ONLY_ROOT_PROJECT keeps the exact match."""
+    mock_source_code_manager = mocker.Mock()
+    mock_source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/Repo",
+        None,
+    )
+    strategy = GoPkgMetadataCollectionStrategy(
+        "https://github.com/org/Repo",
+        mock_source_code_manager,
+        ProjectScope.ONLY_ROOT_PROJECT,
+    )
+    mock_source_code_manager.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/Repo",
+        branch="main",
+        local_root_path="cache_dir/org_Repo",
+        local_full_path="cache_dir/org_Repo",
+    )
+    mock_walk_directory = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.walk_directory",
+        return_value=[("org_Repo/a", [], ["go.mod"]), ("org_Repo/b", [], ["go.mod"])],
+    )
+    mock_open_file = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
+        side_effect=["module github.com/org/Repo", "module github.com/org/repo"],
+    )
+    go_list_a = """
+{
+    "ImportPath": "github.com/org/Repo",
+    "Module": {
+        "Path": "github.com/org/Repo",
+        "Main": true,
+        "Dir": "/cache/org/Repo/a"
+    }
+}"""
+    go_list_b = """
+{
+    "ImportPath": "github.com/org/repo",
+    "Module": {
+        "Path": "github.com/org/repo",
+        "Main": true,
+        "Dir": "/cache/org/Repo/b"
+    }
+}"""
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        side_effect=[go_list_a, go_list_b],
+    )
+    initial_metadata = [
+        Metadata(
+            name="github.com/org/Repo",
+            origin="https://github.com/org/Repo",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            version=None,
+            copyright=["Org, Inc."],
+        ),
+    ]
+
+    result = strategy.augment_metadata(initial_metadata)
+
+    assert result == [
+        Metadata(
+            name="github.com/org/Repo",
+            origin="https://github.com/org/Repo",
+            local_src_path="/cache/org/Repo/a",
+            license=["Apache-2.0"],
+            version=None,
+            copyright=["Org, Inc."],
+        ),
+    ]
+    mock_source_code_manager.get_canonical_urls.assert_called_once_with(
+        "https://github.com/org/Repo"
+    )
+    mock_source_code_manager.get_code.assert_called_once_with(
+        "https://github.com/org/Repo"
+    )
+    mock_walk_directory.assert_called_once_with("cache_dir/org_Repo")
+    mock_open_file.assert_has_calls(
+        [call("org_Repo/a/go.mod"), call("org_Repo/b/go.mod")]
+    )
+    mock_output_from_command.assert_has_calls(
+        [
+            call(
+                ["go", "list", "-json", "all"],
+                cwd="org_Repo/a",
+                env={"GOTOOLCHAIN": "auto"},
+            ),
+            call(
+                ["go", "list", "-json", "all"],
+                cwd="org_Repo/b",
+                env={"GOTOOLCHAIN": "auto"},
+            ),
+        ]
     )

@@ -184,8 +184,11 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         candidate_modules: list[dict[str, Any]],
         target_names: set[str],
     ) -> list[dict[str, Any]]:
-        """Select modules matching target_names, preferring exact case over case-insensitive fallback."""
-        discovered_paths = {module_data["Path"] for module_data in candidate_modules}
+        """Select root (Main) modules matching target_names, preferring exact case over case-insensitive fallback."""
+        main_modules = [
+            module_data for module_data in candidate_modules if module_data.get("Main")
+        ]
+        discovered_paths = {module_data["Path"] for module_data in main_modules}
         matched_paths: set[str] = set()
         for name in target_names:
             if name in discovered_paths:
@@ -197,7 +200,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 )
         return [
             module_data
-            for module_data in candidate_modules
+            for module_data in main_modules
             if module_data["Path"] in matched_paths
         ]
 
