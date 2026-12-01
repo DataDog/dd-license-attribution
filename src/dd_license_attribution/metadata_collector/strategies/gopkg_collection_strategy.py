@@ -159,25 +159,32 @@ def _extract_github_repo_from_go_import(
 ) -> tuple[str, str] | None:
     """Parse go-import meta tags and return (prefix, github_repo_url) for the longest match."""
     parser = _GoImportMetaParser()
-    parser.feed(html)
-    best_match: tuple[str, str] | None = None
+    try:
+        parser.feed(html)
+    except ValueError:
+        if not parser._in_body:
+            raise
+    best_match: tuple[str, str, str] | None = None
     for content in parser.go_imports:
         tokens = content.split()
         if len(tokens) != 3:
             continue
         import_prefix, vcs, repo_root = tokens
-        if vcs != "git":
-            continue
         if module_path != import_prefix and not module_path.startswith(
             import_prefix + "/"
         ):
             continue
-        github_url = _validate_github_repo_root(repo_root)
-        if github_url is None:
-            continue
         if best_match is None or len(import_prefix) > len(best_match[0]):
-            best_match = (import_prefix, github_url)
-    return best_match
+            best_match = (import_prefix, vcs, repo_root)
+    if best_match is None:
+        return None
+    import_prefix, vcs, repo_root = best_match
+    if vcs != "git":
+        return None
+    github_url = _validate_github_repo_root(repo_root)
+    if github_url is None:
+        return None
+    return (import_prefix, github_url)
 
 
 class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):

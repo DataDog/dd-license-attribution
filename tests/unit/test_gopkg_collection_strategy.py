@@ -1428,9 +1428,9 @@ def test_gopkg_resolves_vanity_imports_via_go_get_and_caches_exact_path(
     sigs_html = (
         b"<html><head>"
         b'<meta name="go-import" content="only-two tokens">'
-        b'<meta name="go-import" content="sigs.k8s.io/controller-runtime hg https://github.com/kubernetes-sigs/controller-runtime">'
+        b'<meta name="go-import" content="sigs.k8s.io hg https://github.com/kubernetes-sigs/root">'
         b'<meta name="go-import" content="other.example.com/pkg git https://github.com/other/repo">'
-        b'<meta name="go-import" content="sigs.k8s.io/controller-runtime git https://go.googlesource.com/controller-runtime">'
+        b'<meta name="go-import" content="sigs.k8s.io git https://go.googlesource.com/root">'
         b'<meta name="go-import" content="sigs.k8s.io/controller-runtime git https://github.com/kubernetes-sigs/controller-runtime/">'
         b"</head></html>"
     )
@@ -1854,7 +1854,7 @@ def test_gopkg_vanity_import_rejects_unsafe_paths_and_malformed_meta_tags(
         )
         for i, path in enumerate(unsafe_paths)
     )
-    # Malformed, non-git, non-GitHub, in-body, or unsafe repo_root tags must be rejected
+    # Malformed, non-matching, or post-head tags must be rejected
     bad_meta_html = (
         b"<html><head>"
         b'<link name="go-import" content="vanity.example.com/pkg git https://github.com/evil/not-meta">'
@@ -1864,27 +1864,8 @@ def test_gopkg_vanity_import_rejects_unsafe_paths_and_malformed_meta_tags(
         b'<meta name="go-import" content="">'
         b'<meta name="go-import" content="only-two tokens">'
         b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/repo extra">'
-        b'<meta name="go-import" content="vanity.example.com/pkg hg https://github.com/org/repo">'
         b'<meta name="go-import" content="other.example.com/pkg git https://github.com/org/repo">'
         b'<meta name="go-import" content="vanity.example.com/pk git https://github.com/evil/partial-prefix">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git http://github.com/org/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https:///org/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://go.googlesource.com/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://user@github.com/org/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com:443/org/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com:bad/org/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/repo?q=1">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/repo#frag">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/only-owner">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/repo/extra">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/-flag/repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/-flag">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/./repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/.">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/../repo">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/..">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/org/.git">'
-        b'<meta name="go-import" content="vanity.example.com/pkg git https://[broken/org/repo">'
         b"</head><main>"
         b'<meta name="go-import" content="vanity.example.com/pkg git https://github.com/evil/after-head">'
         b"</main><body>"
@@ -1953,6 +1934,168 @@ def test_gopkg_vanity_import_rejects_unsafe_paths_and_malformed_meta_tags(
     ]
     mock_output_from_command.assert_has_calls(expected_go_list_calls)
     assert mock_output_from_command.call_args_list == expected_go_list_calls
+    mock_source_code_manager.get_code.assert_not_called()
+    mock_source_code_manager.get_canonical_urls.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "go_import_content",
+    [
+        "vanity.example.com/pkg hg https://github.com/org/repo",
+        "vanity.example.com/pkg git http://github.com/org/repo",
+        "vanity.example.com/pkg git https:///org/repo",
+        "vanity.example.com/pkg git https://go.googlesource.com/repo",
+        "vanity.example.com/pkg git https://user@github.com/org/repo",
+        "vanity.example.com/pkg git https://github.com:443/org/repo",
+        "vanity.example.com/pkg git https://github.com:bad/org/repo",
+        "vanity.example.com/pkg git https://github.com/org/repo?q=1",
+        "vanity.example.com/pkg git https://github.com/org/repo#frag",
+        "vanity.example.com/pkg git https://github.com/only-owner",
+        "vanity.example.com/pkg git https://github.com/org/repo/extra",
+        "vanity.example.com/pkg git https://github.com/-flag/repo",
+        "vanity.example.com/pkg git https://github.com/org/-flag",
+        "vanity.example.com/pkg git https://github.com/./repo",
+        "vanity.example.com/pkg git https://github.com/org/.",
+        "vanity.example.com/pkg git https://github.com/../repo",
+        "vanity.example.com/pkg git https://github.com/org/..",
+        "vanity.example.com/pkg git https://github.com/org/.git",
+        "vanity.example.com/pkg git https://[broken/org/repo",
+    ],
+)
+def test_gopkg_vanity_import_rejects_non_git_and_invalid_repo_roots(
+    mocker: pytest_mock.MockFixture,
+    go_import_content: str,
+) -> None:
+    """Each non-git VCS or invalid GitHub repo_root at the winning prefix falls back."""
+    mock_source_code_manager = mocker.Mock()
+    strategy = GoPkgMetadataCollectionStrategy(
+        "github.com/org/app",
+        mock_source_code_manager,
+        ProjectScope.ALL,
+        local_project_path="/tmp/go-resolve/app",
+    )
+    dep_json = json.dumps(
+        {
+            "ImportPath": "vanity.example.com/pkg",
+            "Module": {"Path": "vanity.example.com/pkg", "Version": "v1.0.0"},
+        }
+    )
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value=dep_json,
+    )
+    html = (
+        f'<html><head><meta name="go-import" content="{go_import_content}"></head></html>'
+    ).encode()
+    mock_fetch = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.fetch_bounded_validated",
+        return_value=(200, html),
+    )
+
+    result = strategy.augment_metadata([])
+
+    assert [(m.name, m.origin) for m in result] == [
+        ("vanity.example.com/pkg", "https://vanity.example.com/pkg")
+    ]
+    mock_output_from_command.assert_called_once_with(
+        ["go", "list", "-json", "all"],
+        cwd="/tmp/go-resolve/app",
+        env={"GOTOOLCHAIN": "auto"},
+    )
+    mock_fetch.assert_called_once()
+    assert mock_fetch.call_args.args == ("https://vanity.example.com/pkg?go-get=1",)
+    mock_source_code_manager.get_code.assert_not_called()
+    mock_source_code_manager.get_canonical_urls.assert_not_called()
+
+
+def test_gopkg_vanity_import_selects_longest_prefix_before_host_and_vcs_filtering(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    """A longer non-GitHub or non-git go-import prefix must not fall back to a shorter GitHub parent."""
+    mock_source_code_manager = mocker.Mock()
+    strategy = GoPkgMetadataCollectionStrategy(
+        "github.com/org/app",
+        mock_source_code_manager,
+        ProjectScope.ALL,
+        local_project_path="/tmp/go-resolve/app",
+    )
+    modules = [
+        "vanity.example/sub",
+        "vanity.example/rev",
+        "vanity.example/hgsub",
+        "vanity.example/deep/pkg",
+        "vanity.example/dup",
+    ]
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value="\n".join(
+            json.dumps(
+                {
+                    "ImportPath": mod,
+                    "Module": {"Path": mod, "Version": "v1.0.0"},
+                }
+            )
+            for mod in modules
+        ),
+    )
+    mock_fetch = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.fetch_bounded_validated",
+        side_effect=[
+            (
+                200,
+                b"<html><head>"
+                b'<meta name="go-import" content="vanity.example git https://github.com/org/parent">'
+                b'<meta name="go-import" content="vanity.example/sub git https://gitlab.com/org/sub">'
+                b"</head></html>",
+            ),
+            (
+                200,
+                b"<html><head>"
+                b'<meta name="go-import" content="vanity.example/rev git https://gitlab.com/org/rev">'
+                b'<meta name="go-import" content="vanity.example git https://github.com/org/parent">'
+                b"</head></html>",
+            ),
+            (
+                200,
+                b"<html><head>"
+                b'<meta name="go-import" content="vanity.example git https://github.com/org/parent">'
+                b'<meta name="go-import" content="vanity.example/hgsub hg https://hg.example.com/org/hgsub">'
+                b"</head></html>",
+            ),
+            (
+                200,
+                b"<html><head>"
+                b'<meta name="go-import" content="vanity.example git https://github.com/org/parent">'
+                b'<meta name="go-import" content="vanity.example/deep git https://gitlab.com/org/deep">'
+                b"</head></html>",
+            ),
+            (
+                200,
+                b"<html><head>"
+                b'<meta name="go-import" content="vanity.example/dup git https://gitlab.com/org/dup">'
+                b'<meta name="go-import" content="vanity.example/dup git https://github.com/org/dup">'
+                b"</head></html>",
+            ),
+        ],
+    )
+
+    result = strategy.augment_metadata([])
+
+    assert [(m.name, m.origin) for m in result] == [
+        ("vanity.example/sub", "https://vanity.example/sub"),
+        ("vanity.example/rev", "https://vanity.example/rev"),
+        ("vanity.example/hgsub", "https://vanity.example/hgsub"),
+        ("vanity.example/deep/pkg", "https://vanity.example/deep/pkg"),
+        ("vanity.example/dup", "https://vanity.example/dup"),
+    ]
+    assert [c.args for c in mock_fetch.call_args_list] == [
+        (f"https://{mod}?go-get=1",) for mod in modules
+    ]
+    mock_output_from_command.assert_called_once_with(
+        ["go", "list", "-json", "all"],
+        cwd="/tmp/go-resolve/app",
+        env={"GOTOOLCHAIN": "auto"},
+    )
     mock_source_code_manager.get_code.assert_not_called()
     mock_source_code_manager.get_canonical_urls.assert_not_called()
 
@@ -2026,6 +2169,81 @@ def test_gopkg_vanity_import_honors_error_status_bodies_and_rejects_body_only_ta
     assert caplog.messages[2].startswith(
         "Could not resolve Go vanity import for badhtml.example/pkg: "
     )
+
+
+def test_gopkg_vanity_import_preserves_head_meta_on_body_parse_error(
+    mocker: pytest_mock.MockFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Valid head go-import tags survive a ValueError in the body, while head parse errors still fall back."""
+    mock_source_code_manager = mocker.Mock()
+    strategy = GoPkgMetadataCollectionStrategy(
+        "github.com/org/app",
+        mock_source_code_manager,
+        ProjectScope.ALL,
+        local_project_path="/tmp/go-resolve/app",
+    )
+    modules = [
+        "bodyerr.example/pkg",
+        "bodyerr-noendhead.example/pkg",
+        "headerr.example/pkg",
+    ]
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value="\n".join(
+            json.dumps(
+                {
+                    "ImportPath": mod,
+                    "Module": {"Path": mod, "Version": "v1.0.0"},
+                }
+            )
+            for mod in modules
+        ),
+    )
+    huge_charref = b"&#" + b"9" * 5000 + b";"
+    mock_fetch = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.fetch_bounded_validated",
+        side_effect=[
+            (
+                200,
+                b'<html><head><meta name="go-import" content="bodyerr.example/pkg git https://github.com/org/bodyerr">'
+                b'</head><body><a title="' + huge_charref + b'">x</a></body></html>',
+            ),
+            (
+                200,
+                b'<html><head><meta name="go-import" content="bodyerr-noendhead.example/pkg git https://github.com/org/noendhead">'
+                b'<body><a title="' + huge_charref + b'">x</a></body></html>',
+            ),
+            (
+                200,
+                b'<html><head><meta name="go-import" content="headerr.example/pkg git https://github.com/org/headerr">'
+                b'<meta name="other" content="' + huge_charref + b'"></head></html>',
+            ),
+        ],
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="dd_license_attribution"):
+        result = strategy.augment_metadata([])
+
+    assert [(m.name, m.origin) for m in result] == [
+        ("bodyerr.example/pkg", "https://github.com/org/bodyerr"),
+        ("bodyerr-noendhead.example/pkg", "https://github.com/org/noendhead"),
+        ("headerr.example/pkg", "https://headerr.example/pkg"),
+    ]
+    assert len(caplog.messages) == 1
+    assert caplog.messages[0].startswith(
+        "Could not resolve Go vanity import for headerr.example/pkg: "
+    )
+    assert [c.args for c in mock_fetch.call_args_list] == [
+        (f"https://{mod}?go-get=1",) for mod in modules
+    ]
+    mock_output_from_command.assert_called_once_with(
+        ["go", "list", "-json", "all"],
+        cwd="/tmp/go-resolve/app",
+        env={"GOTOOLCHAIN": "auto"},
+    )
+    mock_source_code_manager.get_code.assert_not_called()
+    mock_source_code_manager.get_canonical_urls.assert_not_called()
 
 
 @pytest.mark.parametrize(
