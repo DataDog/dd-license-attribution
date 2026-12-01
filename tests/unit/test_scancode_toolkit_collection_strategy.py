@@ -1829,11 +1829,96 @@ def test_scancode_toolkit_falls_back_when_go_major_version_dir_is_absent(
     )
 
 
+def test_scancode_toolkit_copyright_walk_targets_fallback_parent_path(
+    mocker: pytest_mock.MockFixture,
+    caplog: LogCaptureFixture,
+) -> None:
+    """When the Go fallback substitutes the parent directory, copyright recursion walks the fallback path and the substitution is logged at debug level."""
+    listdir_mock = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.scan_code_toolkit_metadata_collection_strategy.list_dir",
+        side_effect=[["LICENSE"]],
+    )
+    path_exists_mock = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.scan_code_toolkit_metadata_collection_strategy.path_exists",
+        side_effect=[False, True, True],
+    )
+    walk_directory_mock = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.scan_code_toolkit_metadata_collection_strategy.walk_directory",
+        return_value=[("cache/org-repo/main", [], ["NOTICE"])],
+    )
+    open_file_mock = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.scan_code_toolkit_metadata_collection_strategy.open_file",
+        side_effect=["module github.com/org/repo/v2\n\ngo 1.22\n"],
+    )
+    scancode_api_mock = mocker.patch("scancode.api")
+    scancode_api_mock.get_licenses.return_value = {
+        "detected_license_expression_spdx": "Apache-2.0"
+    }
+    scancode_api_mock.get_copyrights.return_value = {
+        "holders": [{"holder": "Org"}],
+        "authors": [],
+        "copyrights": [],
+    }
+    source_code_manager_mock = mocker.Mock()
+    source_code_manager_mock.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path="cache/org-repo/main",
+        local_full_path="cache/org-repo/main/v2",
+    )
+    strategy = ScanCodeToolkitMetadataCollectionStrategy(
+        source_code_manager_mock,
+        license_source_files=["LICENSE"],
+        copyright_source_files=["NOTICE"],
+    )
+    initial_metadata = [
+        Metadata(
+            name="github.com/org/repo/v2",
+            version="v2.1.0",
+            origin="https://github.com/org/repo/tree/main/v2",
+            local_src_path=None,
+            license=[],
+            copyright=[],
+        )
+    ]
+
+    with caplog.at_level(logging.DEBUG, logger="dd_license_attribution"):
+        updated = strategy.augment_metadata(initial_metadata)
+
+    assert updated[0].license == ["Apache-2.0"]
+    assert updated[0].copyright == ["Org"]
+    fallback_records = [
+        r
+        for r in caplog.records
+        if "Go module github.com/org/repo/v2" in r.message
+        and "cache/org-repo/main/v2" in r.message
+        and "scanning cache/org-repo/main instead" in r.message
+    ]
+    assert len(fallback_records) == 1, caplog.records
+    walk_directory_mock.assert_called_once_with("cache/org-repo/main")
+    assert path_exists_mock.call_args_list == [
+        call("cache/org-repo/main/v2"),
+        call("cache/org-repo/main"),
+        call("cache/org-repo/main/go.mod"),
+    ]
+    open_file_mock.assert_called_once_with("cache/org-repo/main/go.mod")
+    listdir_mock.assert_called_once_with("cache/org-repo/main")
+    scancode_api_mock.get_licenses.assert_called_once_with(
+        "cache/org-repo/main/LICENSE"
+    )
+    scancode_api_mock.get_copyrights.assert_called_once_with(
+        "cache/org-repo/main/NOTICE"
+    )
+    source_code_manager_mock.get_code.assert_called_once_with(
+        "https://github.com/org/repo/tree/main/v2", force_update=False
+    )
+
+
 def test_scancode_toolkit_skips_missing_non_siv_non_go_or_missing_parent_paths(
     mocker: pytest_mock.MockFixture,
     caplog: LogCaptureFixture,
 ) -> None:
-    """Missing paths that are not Go v2+ modules (v1, v0, v02, v2alpha, npm/PyPI, missing parent, or no go.mod) still skip."""
+    """Missing paths that are not Go v2+ modules (v1, v0, v02, v2alpha, npm/PyPI, missing parent, missing clone root, or no go.mod) still skip."""
     path_exists_mock = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.scan_code_toolkit_metadata_collection_strategy.path_exists",
         side_effect=[
@@ -1857,6 +1942,8 @@ def test_scancode_toolkit_skips_missing_non_siv_non_go_or_missing_parent_paths(
             False,
             True,
             False,  # Go-like name but fallback dir has no go.mod
+            False,
+            False,  # Go module but the clone root itself is missing
         ],
     )
     open_file_mock = mocker.patch(
@@ -1919,6 +2006,12 @@ def test_scancode_toolkit_skips_missing_non_siv_non_go_or_missing_parent_paths(
             local_root_path="cache/org-non-go/main",
             local_full_path="cache/org-non-go/main/v2",
         ),
+        SourceCodeReference(
+            repo_url="https://github.com/org/repo",
+            branch="main",
+            local_root_path="cache/org-repo/main",
+            local_full_path="cache/org-repo/main/v2",
+        ),
     ]
     strategy = ScanCodeToolkitMetadataCollectionStrategy(
         source_code_manager_mock,
@@ -1935,6 +2028,7 @@ def test_scancode_toolkit_skips_missing_non_siv_non_go_or_missing_parent_paths(
         "my-npm-pkg",
         "@scope/v2",
         "github.com/org/non-go/v2",
+        "github.com/org/repo/v2",
     ]
     initial_metadata = [
         Metadata(
@@ -1955,7 +2049,7 @@ def test_scancode_toolkit_skips_missing_non_siv_non_go_or_missing_parent_paths(
     skip_warnings = [
         r for r in caplog.records if "does not exist, skipping" in r.message
     ]
-    assert len(skip_warnings) == 9
+    assert len(skip_warnings) == 10
     scancode_api_mock.get_licenses.assert_not_called()
     scancode_api_mock.get_copyrights.assert_not_called()
     open_file_mock.assert_not_called()
@@ -1980,10 +2074,12 @@ def test_scancode_toolkit_skips_missing_non_siv_non_go_or_missing_parent_paths(
         call("cache/org-non-go/main/v2"),
         call("cache/org-non-go/main"),
         call("cache/org-non-go/main/go.mod"),
+        call("cache/org-repo/main/v2"),
+        call("cache/org-repo/main"),
     ]
     assert source_code_manager_mock.get_code.call_args_list == [
         call(f"https://github.com/org/repo/tree/main/p{i}", force_update=False)
-        for i in range(9)
+        for i in range(10)
     ]
 
 
@@ -2076,6 +2172,16 @@ def test_strip_missing_go_major_version_suffix_trailing_slashes_and_field_forwar
         _strip_missing_go_major_version_suffix("scope/pkg.js/v2", root_with_slash)
         is None
     )
+    # All rejected inputs short-circuit before touching the filesystem
+    assert path_exists_mock.call_args_list == [
+        call("/cache/org-repo/branchX/go.mod"),
+        call("/cache/org-mono/branchX/pkg"),
+        call("/cache/org-mono/branchX/pkg/go.mod"),
+    ]
+    assert open_file_mock.call_args_list == [
+        call("/cache/org-repo/branchX/go.mod"),
+        call("/cache/org-mono/branchX/pkg/go.mod"),
+    ]
 
 
 def test_scancode_toolkit_skips_existence_check_when_local_full_path_empty(
