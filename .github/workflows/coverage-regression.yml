@@ -3,7 +3,7 @@ name: Coverage Regression Check
 on:
   pull_request:
     branches:
-      - "*"
+      - "**"
 
 permissions:
   contents: read

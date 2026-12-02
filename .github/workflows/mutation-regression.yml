@@ -3,7 +3,7 @@ name: Mutation Testing Regression Check
 on:
   pull_request:
     branches:
-      - "*"
+      - "**"
     paths:
       - "src/**"
       - "tests/unit/**"
