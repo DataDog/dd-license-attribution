@@ -26,6 +26,10 @@ from dd_license_attribution.metadata_collector.strategies.npm_collection_strateg
 )
 from dd_license_attribution.metadata_collector.strategies.rust_collection_strategy import (
     RustMetadataCollectionStrategy,
+    mark_rust_metadata,
+)
+from dd_license_attribution.metadata_collector.strategies.rust_crates_io_collection_strategy import (
+    RustCratesIoMetadataCollectionStrategy,
 )
 
 
@@ -246,4 +250,101 @@ def test_scoped_rust_member_keeps_workspace_license_overrides(
         else "https://github.com/example/dependency"
     )
     scm.get_canonical_urls.assert_called_once_with(url)
+    scm.get_code.assert_called_once_with(url)
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="Cargo is not installed")
+@pytest.mark.parametrize(
+    "stale_directory,excluded,sibling",
+    [
+        ("crates", False, False),
+        ("crates/member", False, False),
+        ("crates", True, False),
+        ("crates/member", False, True),
+    ],
+)
+def test_scoped_rust_lockfile_follows_cargo_workspace(
+    tmp_path: Path, stale_directory: str, excluded: bool, sibling: bool
+) -> None:
+    root = tmp_path / "repo"
+    member = root / "crates/member"
+    (member / "src").mkdir(parents=True)
+    workspace = (
+        '[workspace]\nmembers=[]\nexclude=["crates/member"]\n'
+        if excluded
+        else '[workspace]\nmembers=["crates/member"]\n'
+    )
+    workspace_root = root / "coord" if sibling else root
+    workspace_root.mkdir(exist_ok=True)
+    if sibling:
+        workspace = '[workspace]\nmembers=["../crates/member"]\n'
+    (workspace_root / "Cargo.toml").write_text(workspace)
+    (member / "Cargo.toml").write_text(
+        '[package]\nname="member"\nversion="1.0.0"\nedition="2021"\n[dependencies]\nserde="1"\n'
+    )
+    if sibling:
+        manifest = member / "Cargo.toml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                "[dependencies]", 'workspace="../../coord"\n[dependencies]'
+            )
+        )
+    (member / "src/lib.rs").write_text("pub fn value() -> u8 { 1 }\n")
+
+    def lock(version: str) -> str:
+        return (
+            'version=4\n[[package]]\nname="member"\nversion="1.0.0"\n'
+            f'dependencies=["serde {version}"]\n[[package]]\nname="serde"\nversion="{version}"\n'
+            'source="registry+https://github.com/rust-lang/crates.io-index"\n'
+        )
+
+    (workspace_root / "Cargo.lock").write_text(
+        lock("1.0.227" if excluded else "1.0.228")
+    )
+    (root / stale_directory / "Cargo.lock").write_text(
+        'version=4\n[[package]]\nname="unrelated"\nversion="0.1.0"\n'
+    )
+    if excluded:
+        (member / "Cargo.lock").write_text(lock("1.0.228"))
+    scm = Mock()
+    url = "https://github.com/example/repo/tree/main/crates/member"
+    scm.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/example/repo",
+        branch="main",
+        local_root_path=str(root),
+        local_full_path=str(member),
+    )
+    metadata = Metadata(
+        name="serde",
+        version=None,
+        origin="serde",
+        local_src_path=None,
+        license=[],
+        copyright=["Serde Developers"],
+    )
+    strategy = RustCratesIoMetadataCollectionStrategy(url, scm)
+    with patch(
+        "dd_license_attribution.metadata_collector.strategies.rust_crates_io_collection_strategy.download_bounded"
+    ) as registry:
+        registry.return_value = json.dumps(
+            {
+                "crate": {"name": "serde", "default_version": "1.0.228"},
+                "versions": [
+                    {
+                        "num": "1.0.228",
+                        "license": "MIT OR Apache-2.0",
+                        "repository": "https://github.com/serde-rs/serde",
+                    }
+                ],
+            }
+        ).encode()
+        rows = strategy.augment_metadata([mark_rust_metadata(metadata)])
+    assert len(rows) == 1
+    assert rows[0].version == "1.0.228"
+    assert rows[0].license == ["MIT OR Apache-2.0"]
+    assert rows[0].origin == "https://github.com/serde-rs/serde"
+    registry.assert_called_once_with(
+        "https://crates.io/api/v1/crates/serde",
+        user_agent="dd-license-attribution (https://github.com/DataDog/dd-license-attribution)",
+    )
     scm.get_code.assert_called_once_with(url)

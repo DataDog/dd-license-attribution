@@ -17,6 +17,8 @@ from dd_license_attribution.adaptors.os import (
     open_file,
     path_exists,
     path_join,
+    real_path,
+    run_command_with_check,
     walk_directory,
 )
 from dd_license_attribution.artifact_management.rust_archive import (
@@ -195,22 +197,41 @@ class RustCratesIoMetadataCollectionStrategy(MetadataCollectionStrategy):
     def _find_cargo_lock_path(
         self, project_path: str, workspace_root: str | None
     ) -> tuple[str | None, bool]:
+        if workspace_root is not None and workspace_root != project_path:
+            if not path_exists(path_join(project_path, "Cargo.toml")):
+                return None, False
+            return self._cargo_workspace_lock_path(project_path, workspace_root)
         direct_candidate = path_join(project_path, "Cargo.lock")
         if path_exists(direct_candidate):
             return direct_candidate, False
-        if not workspace_root or workspace_root == project_path:
-            return None, False
-        current = normalize_path(project_path)
-        stop_root = normalize_path(workspace_root)
-        while current != stop_root:
-            parent = normalize_path(path_join(current, ".."))
-            if parent == current:
-                return None, False
-            current = parent
-            candidate = path_join(current, "Cargo.lock")
-            if path_exists(candidate):
-                return candidate, True
         return None, False
+
+    def _cargo_workspace_lock_path(
+        self, project_path: str, checkout_root: str
+    ) -> tuple[str | None, bool]:
+        try:
+            code, output, _ = run_command_with_check(
+                ["cargo", "locate-project", "--workspace", "--message-format", "plain"],
+                cwd=project_path,
+                timeout=30,
+            )
+        except OSError:
+            logger.warning("Could not resolve Cargo workspace for %s", project_path)
+            return None, False
+        if code != 0 or not output.strip():
+            logger.warning("Could not resolve Cargo workspace for %s", project_path)
+            return None, False
+        workspace = real_path(path_join(output.strip(), ".."))
+        boundary = real_path(checkout_root)
+        if workspace != boundary and not workspace.startswith(path_join(boundary, "")):
+            logger.warning(
+                "Cargo workspace for %s is outside its checkout", project_path
+            )
+            return None, False
+        lock_path = path_join(workspace, "Cargo.lock")
+        if not path_exists(lock_path):
+            return None, False
+        return lock_path, workspace != real_path(project_path)
 
     def _get_locked_crate_versions(
         self,
