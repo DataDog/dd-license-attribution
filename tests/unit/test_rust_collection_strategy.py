@@ -1442,3 +1442,72 @@ def test_rust_seed_filter_drops_rewritten_tree_ref_root_but_keeps_parent_for_sub
     assert subdir_strategy._without_repository_seed([rewritten_root]) == [
         rewritten_root
     ]
+
+
+@pytest.mark.parametrize("checkout_root", ["/checkout", "checkout"])
+@pytest.mark.parametrize(
+    "member_config,root_config", [(False, True), (True, True), (False, False)]
+)
+def test_scoped_rust_member_preserves_license_config_precedence(
+    mocker: pytest_mock.MockFixture,
+    member_config: bool,
+    root_config: bool,
+    checkout_root: str,
+) -> None:
+    project = checkout_root + "/crates/member"
+    url = "https://github.com/org/repo/tree/main/crates/member"
+    scm = _mock_source_code_manager()
+    scm.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path=checkout_root,
+        local_full_path=project,
+    )
+    module = (
+        "dd_license_attribution.metadata_collector.strategies.rust_collection_strategy."
+    )
+    walk = mocker.patch(
+        module + "walk_directory",
+        return_value=[(project, [], ["Cargo.toml"])],
+    )
+    exists = mocker.patch(
+        module + "path_exists",
+        side_effect=lambda path: {
+            project + "/Cargo.toml": True,
+            project + "/license-tool.toml": member_config,
+            checkout_root + "/license-tool.toml": root_config,
+        }[path],
+    )
+    read = mocker.patch(
+        module + "open_file", return_value='[package]\nname="member"\nversion="1.0.0"\n'
+    )
+    absolute = mocker.patch(
+        module + "absolute_path", side_effect=lambda path: "/" + path.lstrip("/")
+    )
+    run = mocker.patch(
+        module + "run_command_with_check",
+        return_value=(0, _dependency_only_csv_output(), ""),
+    )
+    strategy = RustMetadataCollectionStrategy(url, scm, ProjectScope.ALL)
+
+    rows = strategy.augment_metadata([])
+
+    assert [row.name for row in rows] == ["anyhow"]
+    command = [RUST_LICENSE_TOOL_COMMAND]
+    if root_config and not member_config:
+        command += ["--config", "/checkout/license-tool.toml"]
+    command.append("dump")
+    run.assert_called_once_with(
+        command,
+        cwd=project,
+        timeout=RUST_LICENSE_TOOL_COMMAND_TIMEOUT_SECONDS,
+    )
+    walk.assert_called_once_with(project)
+    read.assert_called_once_with(project + "/Cargo.toml")
+    exists.assert_any_call(project + "/Cargo.toml")
+    scm.get_code.assert_called_once_with(url)
+    scm.get_canonical_urls.assert_called_once_with(url)
+    if root_config and not member_config:
+        absolute.assert_called_once_with(checkout_root + "/license-tool.toml")
+    else:
+        absolute.assert_not_called()

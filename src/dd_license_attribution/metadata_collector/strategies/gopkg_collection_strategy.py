@@ -7,7 +7,6 @@
 
 import json
 import logging
-import os
 import re
 from typing import Any
 
@@ -16,6 +15,7 @@ from dd_license_attribution.adaptors.os import (
     output_from_command,
     path_exists,
     path_join,
+    real_path,
     walk_directory,
 )
 from dd_license_attribution.artifact_management.go_package_resolver import (
@@ -79,19 +79,30 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         # A repository-level go.work would pull sibling modules outside the
         # requested subdirectory into the build list; consumers of a published
         # module never see it, so ignore it when scoped to a subdirectory.
-        selected_module_dir = os.path.realpath(source_code_ref.local_full_path)
-        disable_workspace = selected_module_dir != os.path.realpath(
+        selected_module_dir = real_path(source_code_ref.local_full_path)
+        disable_workspace = selected_module_dir != real_path(
             source_code_ref.local_root_path
         )
+        analyzed_modules: set[str] = set()
         for root, _, files in walk_directory(source_code_ref.local_full_path):
             if "go.mod" in files:
                 if self._is_example_package(root):
                     continue
-                current_module_dir = os.path.realpath(root)
+                current_module_dir = real_path(root)
                 module_data_list = self._run_go_list_modules(
                     root, disable_workspace=disable_workspace
                 )
                 for module_data in module_data_list:
+                    if (
+                        self.only_transitive_dependencies
+                        and current_module_dir == selected_module_dir
+                        and module_data.get("Main")
+                        and (
+                            module_data.get("Dir") is None
+                            or real_path(module_data["Dir"]) == selected_module_dir
+                        )
+                    ):
+                        analyzed_modules.add(module_data["Path"])
                     if self.only_root_project:
                         if not self._matches_root_project(
                             metadata,
@@ -103,7 +114,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
 
                     self._upsert_metadata(metadata, module_data)
 
-        return metadata
+        return [entry for entry in metadata if entry.name not in analyzed_modules]
 
     def _augment_metadata_from_single_module(
         self, metadata: list[Metadata], module_dir: str
@@ -119,7 +130,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 module_dir,
             )
             return metadata
-        selected_module_dir = os.path.realpath(module_dir)
+        selected_module_dir = real_path(module_dir)
         for module_data in self._run_go_list_modules(
             module_dir, disable_workspace=True
         ):
@@ -150,10 +161,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         if not module_data.get("Main") or current_module_dir != selected_module_dir:
             return False
         module_dir = module_data.get("Dir")
-        if (
-            module_dir is not None
-            and os.path.realpath(module_dir) != selected_module_dir
-        ):
+        if module_dir is not None and real_path(module_dir) != selected_module_dir:
             return False
         seed_urls = {self.top_package, self._requested_top_package}
         seed_names = {

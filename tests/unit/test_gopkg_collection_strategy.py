@@ -5,6 +5,7 @@
 # This product includes software developed at Datadog (https://www.datadoghq.com/).
 # Copyright 2024-present Datadog, Inc.
 
+import json
 from unittest.mock import call
 
 import pytest
@@ -1972,3 +1973,93 @@ def test_gopkg_only_root_project_ignores_nested_module_requiring_older_selected_
     selected = next(m for m in result if m.name == "github.com/org/monorepo/pkg")
     assert selected.local_src_path == abs_pkg_dir
     assert selected.version != "v0.1.0"
+
+
+@pytest.mark.parametrize(
+    "selected_path,parent_path",
+    [
+        ("github.com/org/repo", "example.com/parent"),
+        ("github.com/org/repo/pkg", "github.com/org/repo"),
+    ],
+)
+def test_scoped_go_transitive_scan_excludes_selected_module_on_every_pass(
+    mocker: pytest_mock.MockFixture, selected_path: str, parent_path: str
+) -> None:
+    url = "https://github.com/org/repo/tree/main/pkg"
+    selected_dir = "/checkout/pkg"
+    nested_dir = selected_dir + "/nested"
+    scm = mocker.Mock()
+    scm.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        "https://api.github.com/repos/org/repo",
+    )
+    scm.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path="/checkout",
+        local_full_path=selected_dir,
+    )
+    module = "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy."
+    walk = mocker.patch(
+        module + "walk_directory",
+        return_value=[
+            (selected_dir, ["nested"], ["go.mod"]),
+            (nested_dir, [], ["go.mod"]),
+        ],
+    )
+    read = mocker.patch(
+        module + "open_file", return_value="module " + selected_path + "\n"
+    )
+    resolve = mocker.patch(module + "real_path", side_effect=lambda path: path)
+
+    def output(
+        args: list[str], cwd: str | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if args[:2] == ["git", "ls-remote"]:
+            return "ref: refs/heads/main\tHEAD\n"
+        modules = (
+            [
+                {"Path": selected_path, "Main": True, "Dir": selected_dir},
+                {"Path": parent_path, "Version": "v1.0.0", "Dir": "/modules/parent"},
+            ]
+            if cwd == selected_dir
+            else [
+                {"Path": "example.com/nested", "Main": True, "Dir": nested_dir},
+                {"Path": selected_path, "Version": "v0.1.0", "Dir": "/modules/old"},
+            ]
+        )
+        return "\n".join(json.dumps({"Module": item}) for item in modules)
+
+    run = mocker.patch(module + "output_from_command", side_effect=output)
+    strategy = GoPkgMetadataCollectionStrategy(
+        url, scm, ProjectScope.ONLY_TRANSITIVE_DEPENDENCIES
+    )
+    seed = Metadata(
+        name=url.removeprefix("https://"),
+        origin=url,
+        version=None,
+        local_src_path=None,
+        license=[],
+        copyright=[],
+    )
+    rows = strategy.augment_metadata([seed])
+    rows = strategy.augment_metadata(rows)
+    assert {row.name for row in rows} == {seed.name, parent_path, "example.com/nested"}
+    assert all(row.name != selected_path for row in rows)
+    scm.get_canonical_urls.assert_called_once_with(url)
+    scm.get_code.assert_has_calls([call(url), call(url)])
+    walk.assert_has_calls([call(selected_dir), call(selected_dir)])
+    read.assert_has_calls(
+        [call(selected_dir + "/go.mod"), call(nested_dir + "/go.mod")] * 2
+    )
+    run.assert_any_call(
+        ["go", "list", "-json", "all"],
+        cwd=selected_dir,
+        env={"GOTOOLCHAIN": "auto", "GOWORK": "off"},
+    )
+    run.assert_any_call(
+        ["go", "list", "-json", "all"],
+        cwd=nested_dir,
+        env={"GOTOOLCHAIN": "auto", "GOWORK": "off"},
+    )
+    resolve.assert_any_call(selected_dir)
