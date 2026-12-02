@@ -64,7 +64,8 @@ def test_long_checkout_path_has_bounded_environment_components(
     manager = PythonEnvManager(BASE)
     result = manager.get_environment(project)
     assert result is not None
-    assert "/.python-env-v2/" in result
+    assert result.endswith("_virtualenv")
+    assert result.startswith(f"{BASE}/20261127_120000Z/")
     environment_mocks["run"].assert_has_calls(
         [
             call(["python", "-m", "venv", result]),
@@ -91,15 +92,15 @@ def test_previously_colliding_project_paths_have_distinct_environments(
     )
 
 
-def test_namespaced_environment_cache_hit_skips_creation(
+def test_hashed_environment_cache_hit_skips_creation(
     environment_mocks: dict[str, Mock],
 ) -> None:
     environment_mocks["dirs"].side_effect = lambda path: (
         ["20261127_120000Z"] if path == BASE else ["pyproject.toml"]
     )
-    environment_mocks["cached"].side_effect = (
-        lambda path: "/.python-env-v2/" in path and path.endswith("_virtualenv")
-    )
+    environment_mocks["cached"].side_effect = lambda path: path.startswith(
+        f"{BASE}/20261127_120000Z/"
+    ) and path.endswith("_virtualenv")
     manager = PythonEnvManager(BASE)
     result = manager.get_environment("project")
     assert result is not None
