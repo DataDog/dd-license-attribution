@@ -1082,3 +1082,68 @@ def test_reachable_source_does_not_bypass_a_missing_mapped_destination(
     git_mocks["run"].assert_not_called()
     git_mocks["mkdir"].assert_not_called()
     git_mocks["cache_dirs"].assert_not_called()
+
+
+@pytest.mark.parametrize("target_type", [RefType.BRANCH, RefType.TAG])
+@pytest.mark.parametrize(
+    ("has_unmapped_fallback", "cached_head", "should_reuse"),
+    [
+        (True, SHA, True),
+        (True, SHA.upper(), True),
+        (True, "f" * 40, False),
+        (False, SHA, False),
+    ],
+)
+def test_cached_exact_sha_reused_when_later_unmapped_mirror_exists(
+    git_mocks: dict[str, Mock],
+    target_type: RefType,
+    has_unmapped_fallback: bool,
+    cached_head: str,
+    should_reuse: bool,
+) -> None:
+    mapped = "https://mirror.example/mapped"
+    unmapped = "https://mirror.example/unmapped"
+    mapping = {(RefType.COMMIT, SHA): (target_type, "stable")}
+    mirrors = [MirrorSpec(REPOSITORY, mapped, mapping)]
+    if has_unmapped_fallback:
+        mirrors.append(MirrorSpec(REPOSITORY, unmapped))
+
+    git_mocks["cache_dirs"].return_value = ["20261127_120000Z"]
+    git_mocks["cached"].return_value = True
+    git_mocks["is_file"].return_value = True
+    git_mocks["run"].return_value = 1
+
+    def lookup(args: list[str], **kwargs: object) -> str:
+        if args[:2] == ["git", "ls-remote"]:
+            if args[3] == REPOSITORY:
+                raise OSError("original lookup timed out")
+            return f"{'f' * 40}\t{args[4]}\n" if args[4].startswith("refs/") else ""
+        if args[:2] == ["git", "rev-parse"]:
+            return cached_head
+        assert args == ["git", "config", "--local", "--get", "ddla.resolved-ref"]
+        raise OSError("missing local provenance")
+
+    git_mocks["lookup"].side_effect = lookup
+    scm = SourceCodeManager("cache", Mock(), mirrors=mirrors)
+    result = scm.get_code(REPOSITORY + "/tree/" + SHA, skip_canonical_lookup=True)
+
+    git_mocks["lookup"].assert_any_call(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=GENERATION,
+        **GIT_KWARGS,
+    )
+    if should_reuse:
+        assert result is not None
+        assert result.local_root_path == GENERATION
+        git_mocks["run"].assert_not_called()
+        git_mocks["mkdir"].assert_not_called()
+        assert not any(
+            args.args[0][:2] == ["git", "config"]
+            for args in git_mocks["lookup"].call_args_list
+        )
+    else:
+        assert result is None
+        assert git_mocks["run"].call_args_list == [
+            call(["git", "init", "--quiet"], cwd=STAGE, **GIT_KWARGS)
+        ] * len(mirrors)
+    git_mocks["rename"].assert_not_called()

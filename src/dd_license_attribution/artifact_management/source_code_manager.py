@@ -1419,7 +1419,11 @@ class SourceCodeManager(ArtifactManager):
                         except OSError:
                             continue
                         if (
-                            effective_ref_type != RefType.COMMIT
+                            not any(
+                                candidate_type == RefType.COMMIT
+                                and candidate_ref.lower() == branch.lower()
+                                for _, candidate_type, candidate_ref in candidates
+                            )
                             or cached_commit.lower() != branch.lower()
                         ) and not self._cached_commit_matches_mapping(
                             local_branch_path,
