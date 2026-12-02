@@ -58,7 +58,13 @@ def _split_top_level_and(license_expression_str: str) -> list[str]:
     return _collect_and_operands(parsed)
 
 
-_GO_MAJOR_VERSION_SUFFIX_RE = re.compile(r"^v([2-9]|[1-9]\d+)$")
+# Matches a Go semantic import version segment (v2, v10, ...). ASCII digits
+# only, anchored with fullmatch below: no Unicode digits, no trailing newline.
+_GO_MAJOR_VERSION_SUFFIX_RE = re.compile(r"v([2-9]|[1-9][0-9]+)")
+# Deliberate simplification of the go.mod module directive: double-quoted and
+# unquoted module paths are handled; backtick (raw string) module paths and
+# escape sequences inside quoted strings are not. Unsupported forms fail the
+# parse and the caller keeps its pre-existing safe skip behavior.
 _GO_MOD_MODULE_RE = re.compile(
     r'^module\s+(?:"([^"]+)"|([^\s"`/]+(?:/[^\s"`/]+)*))\s*(?://.*)?$'
 )
@@ -98,7 +104,7 @@ def _strip_missing_go_major_version_suffix(
         return None
     rel_parts = full[len(root) + 1 :].split("/")
     version_suffix = rel_parts[-1]
-    if not _GO_MAJOR_VERSION_SUFFIX_RE.match(version_suffix):
+    if not _GO_MAJOR_VERSION_SUFFIX_RE.fullmatch(version_suffix):
         return None
     if not _is_go_major_version_module_name(package_name, version_suffix):
         return None
@@ -192,12 +198,21 @@ class ScanCodeToolkitMetadataCollectionStrategy(MetadataCollectionStrategy):
                             package.name, source_code_reference
                         )
                         if fallback_ref is not None:
+                            logger.debug(
+                                "Go module %s: %s is missing from the clone, "
+                                "scanning %s instead (parent go.mod declares the module)",
+                                package.name,
+                                source_code_reference.local_full_path,
+                                fallback_ref.local_full_path,
+                            )
                             source_code_reference = fallback_ref
                             full_exists = True
                     if not full_exists or not root_exists:
                         logger.warning(
-                            f"{source_code_reference.local_full_path} does not exist, skipping. "
-                            f"This may be due to the package manager not providing the correct source code location on {package.local_src_path}."
+                            "%s does not exist, skipping. This may be due to the "
+                            "package manager not providing the correct source code location on %s.",
+                            source_code_reference.local_full_path,
+                            package.local_src_path,
                         )
                         updated_metadata.append(package)
                         continue
