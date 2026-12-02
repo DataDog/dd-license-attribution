@@ -13,6 +13,7 @@ import tomllib
 from typing import Any
 
 from dd_license_attribution.adaptors.os import (
+    absolute_path,
     format_command_output,
     open_file,
     path_exists,
@@ -129,7 +130,18 @@ class RustMetadataCollectionStrategy(MetadataCollectionStrategy):
             source_code_ref.local_full_path
         )
         for project_path in cargo_project_roots:
-            rows = self._collect_rows_from_project(project_path)
+            config_path = None
+            if source_code_ref.local_full_path != source_code_ref.local_root_path:
+                root_config = path_join(
+                    source_code_ref.local_root_path, "license-tool.toml"
+                )
+                if not path_exists(
+                    path_join(project_path, "license-tool.toml")
+                ) and path_exists(root_config):
+                    config_path = absolute_path(root_config)
+            rows = self._collect_rows_from_project(
+                project_path, config_path=config_path
+            )
             if not rows:
                 continue
 
@@ -274,10 +286,16 @@ class RustMetadataCollectionStrategy(MetadataCollectionStrategy):
                 dirs[:] = []
         return cargo_project_roots
 
-    def _collect_rows_from_project(self, project_path: str) -> list[dict[str, str]]:
+    def _collect_rows_from_project(
+        self, project_path: str, config_path: str | None = None
+    ) -> list[dict[str, str]]:
+        command = [RUST_LICENSE_TOOL_COMMAND]
+        if config_path is not None:
+            command.extend(["--config", config_path])
+        command.append("dump")
         try:
             exit_code, output, error_output = run_command_with_check(
-                [RUST_LICENSE_TOOL_COMMAND, "dump"],
+                command,
                 cwd=project_path,
                 timeout=RUST_LICENSE_TOOL_COMMAND_TIMEOUT_SECONDS,
             )
