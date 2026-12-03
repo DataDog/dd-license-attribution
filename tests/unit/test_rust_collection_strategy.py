@@ -1383,3 +1383,131 @@ def test_ingest_preserves_existing_fields_when_already_present() -> None:
         )
     ]
     source_code_manager.get_canonical_urls.assert_not_called()
+
+
+def test_github_mode_keeps_subdirectory_of_canonical_top_package() -> None:
+    source_code_manager = Mock()
+    source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/monorepo",
+        "https://api.github.com/repos/org/monorepo",
+    )
+
+    strategy = RustMetadataCollectionStrategy(
+        "https://github.com/old-org/monorepo/tree/main/crates/core",
+        source_code_manager,
+        ProjectScope.ALL,
+    )
+
+    assert (
+        strategy.top_package == "https://github.com/org/monorepo/tree/main/crates/core"
+    )
+    source_code_manager.get_canonical_urls.assert_called_once_with(
+        "https://github.com/old-org/monorepo/tree/main/crates/core"
+    )
+
+
+def test_rust_seed_filter_drops_rewritten_tree_ref_root_but_keeps_parent_for_subdir() -> (
+    None
+):
+    source_code_manager = Mock()
+    source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/monorepo",
+        "https://api.github.com/repos/org/monorepo",
+    )
+    rewritten_root = Metadata(
+        name="github.com/org/monorepo",
+        version=None,
+        origin="https://github.com/org/monorepo",
+        local_src_path=None,
+        license=[],
+        copyright=[],
+    )
+
+    # /tree/main (no subdirectory): rewritten root seed is dropped.
+    source_code_manager.get_subdirectory_path.return_value = ""
+    root_strategy = RustMetadataCollectionStrategy(
+        "https://github.com/org/monorepo/tree/main",
+        source_code_manager,
+        ProjectScope.ONLY_TRANSITIVE_DEPENDENCIES,
+    )
+    assert root_strategy._without_repository_seed([rewritten_root]) == []
+
+    # /tree/main/crates/core (subdirectory): parent repo entry is kept.
+    source_code_manager.get_subdirectory_path.return_value = "/crates/core"
+    subdir_strategy = RustMetadataCollectionStrategy(
+        "https://github.com/org/monorepo/tree/main/crates/core",
+        source_code_manager,
+        ProjectScope.ONLY_TRANSITIVE_DEPENDENCIES,
+    )
+    assert subdir_strategy._without_repository_seed([rewritten_root]) == [
+        rewritten_root
+    ]
+
+
+@pytest.mark.parametrize("checkout_root", ["/checkout", "checkout"])
+@pytest.mark.parametrize(
+    "member_config,root_config", [(False, True), (True, True), (False, False)]
+)
+def test_scoped_rust_member_preserves_license_config_precedence(
+    mocker: pytest_mock.MockFixture,
+    member_config: bool,
+    root_config: bool,
+    checkout_root: str,
+) -> None:
+    project = checkout_root + "/crates/member"
+    url = "https://github.com/org/repo/tree/main/crates/member"
+    scm = _mock_source_code_manager()
+    scm.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path=checkout_root,
+        local_full_path=project,
+    )
+    module = (
+        "dd_license_attribution.metadata_collector.strategies.rust_collection_strategy."
+    )
+    walk = mocker.patch(
+        module + "walk_directory",
+        return_value=[(project, [], ["Cargo.toml"])],
+    )
+    exists = mocker.patch(
+        module + "path_exists",
+        side_effect=lambda path: {
+            project + "/Cargo.toml": True,
+            project + "/license-tool.toml": member_config,
+            checkout_root + "/license-tool.toml": root_config,
+        }[path],
+    )
+    read = mocker.patch(
+        module + "open_file", return_value='[package]\nname="member"\nversion="1.0.0"\n'
+    )
+    absolute = mocker.patch(
+        module + "absolute_path", side_effect=lambda path: "/" + path.lstrip("/")
+    )
+    run = mocker.patch(
+        module + "run_command_with_check",
+        return_value=(0, _dependency_only_csv_output(), ""),
+    )
+    strategy = RustMetadataCollectionStrategy(url, scm, ProjectScope.ALL)
+
+    rows = strategy.augment_metadata([])
+
+    assert [row.name for row in rows] == ["anyhow"]
+    command = [RUST_LICENSE_TOOL_COMMAND]
+    if root_config and not member_config:
+        command += ["--config", "/checkout/license-tool.toml"]
+    command.append("dump")
+    run.assert_called_once_with(
+        command,
+        cwd=project,
+        timeout=RUST_LICENSE_TOOL_COMMAND_TIMEOUT_SECONDS,
+    )
+    walk.assert_called_once_with(project)
+    read.assert_called_once_with(project + "/Cargo.toml")
+    exists.assert_any_call(project + "/Cargo.toml")
+    scm.get_code.assert_called_once_with(url)
+    scm.get_canonical_urls.assert_called_once_with(url)
+    if root_config and not member_config:
+        absolute.assert_called_once_with(checkout_root + "/license-tool.toml")
+    else:
+        absolute.assert_not_called()

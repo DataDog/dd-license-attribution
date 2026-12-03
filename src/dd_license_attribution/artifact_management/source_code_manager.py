@@ -468,6 +468,44 @@ def _sanitize_repo_subpath(path: str) -> str | None:
     return "/" + "/".join(parts)
 
 
+def has_repository_path(url: str) -> bool:
+    """Whether a GitHub URL carries a `/tree/...` or `/blob/...` path.
+
+    A cheap syntactic check: the path may still only name a ref (e.g.
+    `/tree/main`); use SourceCodeManager.get_subdirectory_path to resolve it.
+    """
+    clean_url = _strip_url_query_and_fragment(url)
+    parsed_url = parse_git_url(clean_url)
+    if parsed_url.valid and parsed_url.github:
+        return bool(parsed_url.path_raw.startswith(("/tree/", "/blob/")))
+    # giturlparse rejects bare trailing `/tree/` or `/blob/` (empty ref);
+    # treat those on github.com as repository paths so callers fail closed.
+    if clean_url.endswith(("/tree/", "/blob/")):
+        base_url = clean_url.removesuffix("/tree/").removesuffix("/blob/")
+        base_parsed = parse_git_url(base_url)
+        return bool(base_parsed.valid and base_parsed.github)
+    return False
+
+
+def keep_tree_path(canonical_url: str, original_url: str) -> str:
+    """Re-attach a `/tree/<ref>/<path>` or `/blob/<ref>/<path>` suffix to canonical_url.
+
+    get_canonical_urls returns the bare repository URL; keeping the suffix
+    lets get_code on the result still target the requested ref and subdirectory.
+    """
+    if not canonical_url:
+        return original_url
+    parsed_url = parse_git_url(_strip_url_query_and_fragment(original_url))
+    if (
+        parsed_url.valid
+        and parsed_url.github
+        and parsed_url.path_raw.startswith(("/tree/", "/blob/"))
+        and not has_repository_path(canonical_url)
+    ):
+        return f"{canonical_url.rstrip('/')}{parsed_url.path_raw}"
+    return canonical_url
+
+
 @dataclass
 class MirrorSpec:
     """Specification for a mirror repository.
@@ -520,6 +558,11 @@ class SourceCodeManager(ArtifactManager):
         self.github_client = github_client
         self._canonical_urls_cache: dict[str, tuple[str, str | None]] = {}
         self._repository_info_cache: dict[str, tuple[int, dict[str, Any] | None]] = {}
+        self._subdirectory_path_cache: dict[str, str | None] = {}
+        self._resolved_ref_cache: dict[str, tuple[str, str | None] | None] = {}
+        self._verified_path_urls: set[str] = set()
+        self._successful_checkout_urls: set[str] = set()
+        self._unresolved_path_urls: set[str] = set()
         logger.info(
             "SourceCodeManager initialized with %d mirror(s) with %d seconds TTL.",
             len(self.mirrors),
@@ -1079,6 +1122,111 @@ class SourceCodeManager(ArtifactManager):
             raise failures[-1]
         return None
 
+    def has_successful_checkout(self, url: str) -> bool:
+        """Whether `get_code` successfully opened a checkout for `url`."""
+        return _strip_url_query_and_fragment(url) in self._successful_checkout_urls
+
+    def has_resolved_path(self, url: str) -> bool:
+        """Whether a `/tree/` or `/blob/` lookup for `url` was verified to exist."""
+        clean_url = _strip_url_query_and_fragment(url)
+        return (
+            clean_url in self._successful_checkout_urls
+            or clean_url in self._verified_path_urls
+        )
+
+    def has_unresolved_path(self, url: str) -> bool:
+        """Whether a `/tree/` or `/blob/` lookup for `url` failed to resolve."""
+        return _strip_url_query_and_fragment(url) in self._unresolved_path_urls
+
+    def _resolve_url_ref_and_path_cached(
+        self, clean_url: str
+    ) -> tuple[str, str | None] | None:
+        if clean_url in self._resolved_ref_cache:
+            return self._resolved_ref_cache[clean_url]
+        parsed_url = parse_git_url(clean_url)
+        if not parsed_url.valid or not parsed_url.github:
+            self._unresolved_path_urls.add(clean_url)
+            self._resolved_ref_cache[clean_url] = None
+            return None
+        repository_url, api_url = self.get_canonical_urls(clean_url)
+        if not repository_url or api_url is None:
+            # Only cache permanent failures; transient API errors leave clean_url
+            # uncached in _canonical_urls_cache so later calls can recover.
+            if clean_url in self._canonical_urls_cache:
+                self._resolved_ref_cache[clean_url] = None
+            self._unresolved_path_urls.add(clean_url)
+            return None
+        try:
+            branch, path, _, _, verified = self._resolve_ref_and_path(
+                parsed_url, repository_url, NONINTERACTIVE_GIT_ENV
+            )
+        except OSError as e:
+            logger.warning(
+                "Failed to resolve subdirectory path for %s: %s", clean_url, e
+            )
+            self._unresolved_path_urls.add(clean_url)
+            return None
+        if branch == "default_branch" or path is None:
+            self._unresolved_path_urls.add(clean_url)
+            self._resolved_ref_cache[clean_url] = None
+            return None
+        resolved = (branch, path)
+        self._resolved_ref_cache[clean_url] = resolved
+        if verified:
+            self._verified_path_urls.add(clean_url)
+        return resolved
+
+    def get_subdirectory_path(self, url: str) -> str | None:
+        """Get the repository subdirectory a GitHub URL points to.
+
+        Returns an empty string when the URL is confirmed to target the
+        repository root (or has no `/tree/` or `/blob/` suffix), a leading-slash
+        path (e.g. `"/apis"`) when it targets a subdirectory, or `None` when a
+        `/tree/` or `/blob/` URL cannot be resolved or contains an invalid path.
+        """
+        clean_url = _strip_url_query_and_fragment(url)
+        if not has_repository_path(clean_url):
+            return ""
+        if clean_url in self._subdirectory_path_cache:
+            return self._subdirectory_path_cache[clean_url]
+        resolved = self._resolve_url_ref_and_path_cached(clean_url)
+        if resolved is None:
+            if clean_url in self._resolved_ref_cache:
+                self._subdirectory_path_cache[clean_url] = None
+            return None
+        _, path = resolved
+        self._subdirectory_path_cache[clean_url] = path
+        return path
+
+    def is_default_branch_root(self, url: str) -> bool:
+        """Whether a GitHub URL targets the repository root on its default branch.
+
+        Used by default-branch-only strategies (e.g. GitHub dependency graph
+        SBOM) so subdirectories, non-default refs, and unresolved `/tree/` or
+        `/blob/` URLs are skipped rather than mixed with default-branch data.
+        """
+        clean_url = _strip_url_query_and_fragment(url)
+        if not has_repository_path(clean_url):
+            return True
+        resolved = self._resolve_url_ref_and_path_cached(clean_url)
+        if resolved is None:
+            return False
+        branch, path = resolved
+        if path != "":
+            return False
+        repository_url, api_url = self.get_canonical_urls(clean_url)
+        if not repository_url or api_url is None:
+            return False
+        parsed_repo = parse_git_url(repository_url)
+        if not parsed_repo.valid or not parsed_repo.github:
+            return False
+        status, repository = self.get_repository_info(
+            parsed_repo.owner, parsed_repo.repo
+        )
+        if status != 200 or not repository:
+            return False
+        return bool(repository.get("default_branch") == branch)
+
     def _resolve_ref_and_path(
         self,
         original_parsed_url: Any,
@@ -1289,9 +1437,12 @@ class SourceCodeManager(ArtifactManager):
     ) -> SourceCodeReference | None:
         logger.debug("Getting code for resource URL: %s", resource_url)
 
-        original_parsed_url = parse_git_url(_strip_url_query_and_fragment(resource_url))
+        clean_resource_url = _strip_url_query_and_fragment(resource_url)
+        original_parsed_url = parse_git_url(clean_resource_url)
         if not original_parsed_url.valid or not original_parsed_url.github:
             return None
+
+        is_repo_path = original_parsed_url.path_raw.startswith(("/tree/", "/blob/"))
 
         if skip_canonical_lookup:
             canonical_url = (
@@ -1301,10 +1452,12 @@ class SourceCodeManager(ArtifactManager):
             api_url = None
             git_env = NONINTERACTIVE_GIT_ENV
         else:
-            canonical_url, api_url = self.get_canonical_urls(resource_url)
+            canonical_url, api_url = self.get_canonical_urls(clean_resource_url)
             git_env = None
 
         if api_url is None and not skip_canonical_lookup:
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             logger.debug(
                 "Could not resolve canonical URL for %s, not a GitHub repository",
                 resource_url,
@@ -1330,9 +1483,13 @@ class SourceCodeManager(ArtifactManager):
                 self._resolve_ref_and_path(original_parsed_url, repository_url, git_env)
             )
         except OSError:
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             logger.warning("Failed to resolve ref/path for %s", resource_url)
             return None
         if path is None or not _is_safe_git_ref_name(branch):
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             return None
         commit_checkout = resolved_ref_type == RefType.COMMIT
         logger.debug(
@@ -1440,6 +1597,7 @@ class SourceCodeManager(ArtifactManager):
                             local_branch_path, local_full_path
                         )
                     ):
+                        self._unresolved_path_urls.add(clean_resource_url)
                         return None
                     logger.debug(
                         "Found cached branch %s for %s/%s at %s",
@@ -1448,6 +1606,7 @@ class SourceCodeManager(ArtifactManager):
                         repo,
                         local_branch_path,
                     )
+                    self._successful_checkout_urls.add(clean_resource_url)
                     return SourceCodeReference(
                         repo_url=repository_url,
                         branch=branch,
@@ -1464,6 +1623,8 @@ class SourceCodeManager(ArtifactManager):
         if not self._is_within_cache_dir(
             local_branch_path
         ) or not self._is_within_cache_dir(staging_branch_path):
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             return None
         create_dirs(staging_branch_path)
         logger.debug(
@@ -1501,6 +1662,8 @@ class SourceCodeManager(ArtifactManager):
         if clone_result != 0:
             if self._is_within_cache_dir(staging_branch_path):
                 remove_tree(staging_branch_path)
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             logger.error(
                 "Failed to clone repository %s at branch %s to %s",
                 effective_repository_url,
@@ -1521,12 +1684,18 @@ class SourceCodeManager(ArtifactManager):
         ):
             if self._is_within_cache_dir(staging_branch_path):
                 remove_tree(staging_branch_path)
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             return None
 
         if not self._publish_staging_checkout(staging_branch_path, local_branch_path):
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             logger.error("Failed to publish checkout for %s", repository_url)
             return None
         if not self._publish_ref_pointer(repository_cache_path, branch, checkout_name):
+            if is_repo_path:
+                self._unresolved_path_urls.add(clean_resource_url)
             logger.error("Failed to publish checkout pointer for %s", repository_url)
             return None
         local_full_path = f"{local_branch_path}{path}"
@@ -1534,6 +1703,7 @@ class SourceCodeManager(ArtifactManager):
             not is_dir(local_full_path)
             or not self._is_within_checkout_root(local_branch_path, local_full_path)
         ):
+            self._unresolved_path_urls.add(clean_resource_url)
             return None
 
         logger.debug(
@@ -1542,6 +1712,7 @@ class SourceCodeManager(ArtifactManager):
             effective_branch,
             local_branch_path,
         )
+        self._successful_checkout_urls.add(clean_resource_url)
         return SourceCodeReference(
             repo_url=repository_url,
             branch=branch,
