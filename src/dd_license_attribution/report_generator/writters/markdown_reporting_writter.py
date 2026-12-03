@@ -152,6 +152,16 @@ def _find_root_row(
             package_version is None or row.version == package_version
         ):
             return row
+    package_name_lower = package_name.lower()
+    case_insensitive_matches = [
+        row
+        for row in rows
+        if row.component is not None
+        and row.component.lower() == package_name_lower
+        and (package_version is None or row.version == package_version)
+    ]
+    if len(case_insensitive_matches) == 1:
+        return case_insensitive_matches[0]
     return None
 
 

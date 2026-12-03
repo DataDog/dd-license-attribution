@@ -419,3 +419,219 @@ def test_markdown_reporting_writter_preserves_unsplit_document_names() -> None:
     assert malformed_markdown.startswith("# License Compliance Report: root@\n")
     assert "| Package | `root@` |" in malformed_markdown
     assert "| Version |  |" in malformed_markdown
+
+
+def test_markdown_reporting_writter_matches_mixed_case_go_root_from_lowercase_url() -> (
+    None
+):
+    metadata = [
+        Metadata(
+            name=None,
+            version=None,
+            origin="https://example.com/nameless",
+            local_src_path=None,
+            license=[],
+            copyright=[],
+        ),
+        Metadata(
+            name="github.com/DataDog/dd-trace-go",
+            version="v1.0.0",
+            origin="https://github.com/DataDog/dd-trace-go",
+            local_src_path="/cache/DataDog_dd-trace-go",
+            license=["Apache-2.0"],
+            copyright=["Datadog, Inc."],
+        ),
+        Metadata(
+            name="github.com/other/dep",
+            version="v0.5.0",
+            origin="https://github.com/other/dep",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["Other Authors"],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/datadog/dd-trace-go",
+        ecosystem=None,
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith(
+        "# License Compliance Report: github.com/DataDog/dd-trace-go\n"
+    )
+    assert "| Package | `github.com/DataDog/dd-trace-go` |" in markdown
+    assert "| Version | v1.0.0 |" in markdown
+    assert "| Dependencies | 2 |" in markdown
+    assert "| License | ['Apache-2.0'] |" in markdown
+    assert "| Copyright | ['Datadog, Inc.'] |" in markdown
+    assert "| github.com/DataDog/dd-trace-go |" not in markdown
+    assert (
+        "| github.com/other/dep | https://github.com/other/dep | "
+        "['MIT'] | ['Other Authors'] |"
+    ) in markdown
+
+
+def test_markdown_reporting_writter_matches_go_versioned_spec_case_insensitively() -> (
+    None
+):
+    metadata = [
+        Metadata(
+            name="github.com/DataDog/my-lib",
+            version="v1.1.0",
+            origin="https://github.com/DataDog/my-lib/old",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["Old Authors"],
+        ),
+        Metadata(
+            name="github.com/DataDog/my-lib",
+            version="v1.2.0",
+            origin="https://github.com/DataDog/my-lib",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Datadog, Inc."],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/DATADOG/my-lib@v1.2.0",
+        ecosystem="go",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith(
+        "# License Compliance Report: github.com/DataDog/my-lib\n"
+    )
+    assert "| Package | `github.com/DataDog/my-lib` |" in markdown
+    assert "| Version | v1.2.0 |" in markdown
+    assert "| Dependencies | 1 |" in markdown
+    assert "| License | ['Apache-2.0'] |" in markdown
+    assert "| Copyright | ['Datadog, Inc.'] |" in markdown
+    assert (
+        "| github.com/DataDog/my-lib | https://github.com/DataDog/my-lib/old | "
+        "['MIT'] | ['Old Authors'] |"
+    ) in markdown
+
+
+def test_markdown_reporting_writter_prefers_exact_case_match_over_case_variant_dep() -> (
+    None
+):
+    metadata = [
+        Metadata(
+            name="github.com/org/Repo",
+            version=None,
+            origin="https://github.com/org/Repo",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Upper Org"],
+        ),
+        Metadata(
+            name="github.com/org/repo",
+            version="v1.0.0",
+            origin="https://github.com/org/repo",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["Lower Org"],
+        ),
+    ]
+
+    upper_markdown = MarkdownReportingWritter(
+        document_name="github.com/org/Repo",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    ).write(metadata)
+    lower_markdown = MarkdownReportingWritter(
+        document_name="github.com/org/repo",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    ).write(metadata)
+
+    assert upper_markdown.startswith(
+        "# License Compliance Report: github.com/org/Repo\n"
+    )
+    assert "| License | ['Apache-2.0'] |" in upper_markdown
+    assert "| Dependencies | 1 |" in upper_markdown
+    assert (
+        "| github.com/org/repo | https://github.com/org/repo | "
+        "['MIT'] | ['Lower Org'] |"
+    ) in upper_markdown
+
+    assert lower_markdown.startswith(
+        "# License Compliance Report: github.com/org/repo\n"
+    )
+    assert "| License | ['MIT'] |" in lower_markdown
+    assert "| Dependencies | 1 |" in lower_markdown
+    assert (
+        "| github.com/org/Repo | https://github.com/org/Repo | "
+        "['Apache-2.0'] | ['Upper Org'] |"
+    ) in lower_markdown
+
+
+def test_markdown_reporting_writter_does_not_guess_ambiguous_case_insensitive_root() -> (
+    None
+):
+    metadata = [
+        Metadata(
+            name="github.com/org/Repo",
+            version=None,
+            origin="https://github.com/org/Repo",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Upper Org"],
+        ),
+        Metadata(
+            name="github.com/org/repo",
+            version="v1.0.0",
+            origin="https://github.com/org/repo",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["Lower Org"],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/org/REPO",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: github.com/org/REPO\n")
+    assert "| Dependencies | 2 |" in markdown
+    assert "| License | [] |" in markdown
+    assert "| Copyright | [] |" in markdown
+    assert (
+        "| github.com/org/Repo | https://github.com/org/Repo | "
+        "['Apache-2.0'] | ['Upper Org'] |"
+    ) in markdown
+    assert (
+        "| github.com/org/repo | https://github.com/org/repo | "
+        "['MIT'] | ['Lower Org'] |"
+    ) in markdown
+
+
+def test_markdown_reporting_writter_matches_pypi_separator_normalized_root() -> None:
+    metadata = [
+        Metadata(
+            name="my-pkg",
+            version="1.0.0",
+            origin="https://pypi.org/project/my-pkg",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["My Pkg Authors"],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="My_Pkg==1.0.0",
+        ecosystem="pypi",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: my-pkg\n")
+    assert "| Package | `my-pkg` |" in markdown
+    assert "| Version | 1.0.0 |" in markdown
+    assert "| Dependencies | 0 |" in markdown
+    assert "| License | ['MIT'] |" in markdown
+    assert "| Copyright | ['My Pkg Authors'] |" in markdown
