@@ -2160,15 +2160,24 @@ def test_github_sbom_collection_strategy_skips_subdirectory_origins(
             local_src_path=None,
             license=[],
             copyright=[],
-        )
+        ),
+        Metadata(
+            name="github.com/org/repo/tree/main/clients",
+            version="1.0.0",
+            origin="https://github.com/org/repo/tree/main/clients",
+            local_src_path="/checkout/clients",
+            license=["MIT"],
+            copyright=["Local Maintainer"],
+        ),
     ]
 
     updated_metadata = strategy.augment_metadata(initial_metadata)
 
     assert updated_metadata == initial_metadata
-    source_code_manager_mock.is_default_branch_root.assert_called_once_with(
-        "https://github.com/org/repo/tree/main/apis"
-    )
+    assert source_code_manager_mock.is_default_branch_root.call_args_list == [
+        mocker.call("https://github.com/org/repo/tree/main/apis"),
+        mocker.call("https://github.com/org/repo/tree/main/clients"),
+    ]
     source_code_manager_mock.get_canonical_urls.assert_not_called()
     assert github_client_mock.mock_calls == []
 
@@ -2200,8 +2209,9 @@ def test_github_sbom_collection_strategy_uses_sbom_for_tree_urls_without_subdire
         )
     ]
 
-    strategy.augment_metadata(initial_metadata)
+    updated_metadata = strategy.augment_metadata(initial_metadata)
 
+    assert updated_metadata == initial_metadata
     source_code_manager_mock.is_default_branch_root.assert_called_once_with(
         "https://github.com/org/repo/tree/main"
     )
