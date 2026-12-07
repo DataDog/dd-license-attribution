@@ -241,6 +241,16 @@ def _build_writer(
     raise ValueError(f"Unsupported output format: {output_format}")
 
 
+def _flag_hint(param: typer.CallbackParam) -> str:
+    """Render a callback parameter's CLI flag(s) as a quoted error hint.
+
+    Mirrors the flag rendering of the error hints Typer attaches when the
+    internal ``param`` argument is used, so switching to the public
+    ``param_hint`` API changes no user-visible output.
+    """
+    return " / ".join(f"'{opt}'" for opt in param.opts)
+
+
 def mutually_exclusive_group() -> (
     Callable[[typer.Context, typer.CallbackParam, bool], bool | None]
 ):
@@ -299,7 +309,7 @@ def cache_validation() -> (
             if group["cache_dir"] is None and group["cache_ttl"] is not None:
                 raise typer.BadParameter(
                     "Cannot specify --cache-ttl without --cache-dir",
-                    param=param_ttl.pop(),
+                    param_hint=_flag_hint(param_ttl.pop()),
                 )
             if group["cache_dir"] is not None:
                 if path_exists(group["cache_dir"]) is False:
@@ -314,12 +324,12 @@ def cache_validation() -> (
                         else:
                             raise typer.BadParameter(
                                 "Cache directory doesn't exist.",
-                                param=param_dir.pop(),
+                                param_hint=_flag_hint(param_dir.pop()),
                             )
                 if validate_cache_dir(group["cache_dir"]) is False:
                     raise typer.BadParameter(
                         "Cache directory is not in the expected format.",
-                        param=param_dir.pop(),
+                        param_hint=_flag_hint(param_dir.pop()),
                     )
         return value
 
@@ -348,7 +358,7 @@ def github_token_conditional_group() -> Callable[
             if group["github_token"] is None and group["no_gh_auth"] is False:
                 raise typer.BadParameter(
                     message="No Github token available. If this is intentional, pass --no-gh-auth flag to the command. Throttling limits will be lower and access will be limited to public resources only.",
-                    param=param_token.pop(),
+                    param_hint=_flag_hint(param_token.pop()),
                 )
 
         return value
@@ -636,7 +646,6 @@ def generate_sbom(
         cache_ttl = 86400
 
     with contextlib.ExitStack() as cleanup_stack:
-
         if cache_dir is None:
             temp_dir = cleanup_stack.enter_context(tempfile.TemporaryDirectory())
             cache_dir = temp_dir
