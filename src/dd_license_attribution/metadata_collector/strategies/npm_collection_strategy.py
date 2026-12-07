@@ -24,10 +24,16 @@ from dd_license_attribution.adaptors.os import (
     output_from_command,
     path_exists,
     path_join,
+    real_path,
     run_command_with_check,
+)
+from dd_license_attribution.artifact_management.artifact_manager import (
+    SourceCodeReference,
 )
 from dd_license_attribution.artifact_management.source_code_manager import (
     SourceCodeManager,
+    has_repository_path,
+    keep_tree_path,
 )
 from dd_license_attribution.metadata_collector.metadata import Metadata
 from dd_license_attribution.metadata_collector.project_scope import (
@@ -69,11 +75,14 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
         if local_project_path is not None:
             # In npm-package mode, top_package is a package name, not a URL
             self.top_package = top_package
+            self.canonical_top_package = top_package
         else:
-            # Resolve canonical URL if this is a GitHub repository
             # This ensures we can match packages that were canonicalized by earlier strategies
+            # Resolve the canonical GitHub URL, keeping any /tree/<ref>/<path>
+            # suffix so subdirectory URLs stay scoped to that subdirectory.
             canonical_url, _ = source_code_manager.get_canonical_urls(top_package)
-            self.top_package = canonical_url if canonical_url else top_package
+            self.canonical_top_package = canonical_url if canonical_url else top_package
+            self.top_package = keep_tree_path(canonical_url, top_package)
 
         self.source_code_manager = source_code_manager
         self.only_root_project = project_scope == ProjectScope.ONLY_ROOT_PROJECT
@@ -88,6 +97,9 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
         # Renamed to its package.json name, so transitive-only mode drops it by
         # identity (a dependency may share that name).
         self.root_renamed = False
+        self._npm_local_dependencies: dict[tuple[str, str], str | None] = {}
+        self._npm_project_path = ""
+        self._npm_source_ref: SourceCodeReference | None = None
 
     def _detect_package_manager(self, project_path: str) -> str:
         """Detect whether the project uses npm or yarn.
@@ -308,11 +320,13 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
             Dictionary mapping package names to versions
         """
         all_deps: dict[str, str] = {}
+        self._npm_local_dependencies = {}
+        self._npm_project_path = project_path
 
         try:
             # Use npm list to get all dependencies (excluding dev dependencies)
             logger.debug("Running npm list in %s", project_path)
-            args = ["npm", "list", "--json", "--omit=dev", "--all"]
+            args = ["npm", "list", "--json", "--long", "--omit=dev", "--all"]
             if selected_package_name:
                 # Keep shared dependency subtrees expanded under the selected member.
                 args.append("--include-workspace-root=false")
@@ -397,6 +411,14 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
             # Keep first version encountered per package name
             if pkg_name not in all_deps and version:
                 all_deps[pkg_name] = version
+                if (
+                    str(pkg_data.get("resolved", "")).startswith(("file:", "link:"))
+                    or pkg_data.get("link") is True
+                ):
+                    path = pkg_data.get("path")
+                    self._npm_local_dependencies[(pkg_name, version)] = (
+                        path if isinstance(path, str) and path else None
+                    )
 
             # Recursively process nested dependencies
             if "dependencies" in pkg_data:
@@ -536,9 +558,17 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
 
         # Only the root seed, by name: in transitive-only mode the GitHub SBOM
         # may have removed it, and other rows can share or extend its origin.
+        candidate_list = [self.top_package, self.original_top_package]
+        if (
+            not has_repository_path(self.original_top_package)
+            or self.source_code_manager.get_subdirectory_path(self.original_top_package)
+            == ""
+        ):
+            candidate_list.append(self.canonical_top_package)
+        candidate_urls = tuple(candidate_list)
         root_names = {
             url.removeprefix("https://").removeprefix("http://")
-            for url in (self.top_package, self.original_top_package)
+            for url in candidate_urls
         }
         candidates = [m for m in metadata if m.name in root_names]
         if self.root_metadata is not None:
@@ -548,10 +578,7 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
         # The root package is typically the first entry, or one whose origin matches our top_package URLs
         for idx, meta in enumerate(candidates):
             # Match if it's the first entry, or if origin contains either canonical or original top_package
-            is_root = meta.origin and (
-                self.top_package in meta.origin
-                or self.original_top_package in meta.origin
-            )
+            is_root = meta.origin and any(url in meta.origin for url in candidate_urls)
 
             if is_root:
                 self.root_metadata = meta
@@ -575,6 +602,53 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
                 )
                 break
 
+    def _local_npm_metadata(self, dep_name: str, version: str) -> Metadata:
+        metadata = Metadata(
+            name=dep_name,
+            version=version,
+            origin=f"npm:{dep_name}",
+            local_src_path=None,
+            license=[],
+            copyright=[],
+        )
+        raw_path = self._npm_local_dependencies[(dep_name, version)]
+        if raw_path is None:
+            logger.warning("Local npm dependency %s has no installed path", dep_name)
+            return metadata
+        root = real_path(
+            self._npm_source_ref.local_root_path
+            if self._npm_source_ref is not None
+            else self._npm_project_path
+        )
+        path = real_path(path_join(self._npm_project_path, raw_path))
+        if path != root and not path.startswith(path_join(root, "")):
+            logger.warning(
+                "Local npm dependency %s is outside the project root", dep_name
+            )
+            return metadata
+        try:
+            package_data = json.loads(open_file(path_join(path, "package.json")))
+        except (OSError, ValueError):
+            logger.warning("Could not read the local npm manifest for %s", dep_name)
+            return metadata
+        if (
+            not isinstance(package_data, dict)
+            or package_data.get("name") != dep_name
+            or package_data.get("version") != version
+        ):
+            logger.warning("Local npm manifest does not match %s@%s", dep_name, version)
+            return metadata
+        metadata.local_src_path = path
+        metadata.license = self._extract_license_from_pkg_data(package_data)
+        metadata.copyright = self._extract_copyright_from_pkg_data(package_data)
+        metadata.origin = self._determine_origin(package_data, dep_name)
+        suffix = path[len(root) :].replace("\\", "/")
+        if self._npm_source_ref is not None and "node_modules" not in suffix.split("/"):
+            metadata.origin = self._npm_source_ref.repo_url
+            if suffix:
+                metadata.origin += f"/tree/{self._npm_source_ref.branch}{suffix}"
+        return metadata
+
     def _enrich_metadata_with_npm_registry(
         self, metadata: list[Metadata], dependencies: dict[str, str]
     ) -> list[Metadata]:
@@ -595,6 +669,17 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
         for idx, (dep_name, version) in enumerate(dependencies.items(), 1):
             if idx % 50 == 0 or idx == total_deps:
                 logger.info("Progress: %d/%d dependencies processed", idx, total_deps)
+
+            # A local link is a different artifact from a same-named registry release.
+            if (dep_name, version) in self._npm_local_dependencies:
+                local_metadata = self._local_npm_metadata(dep_name, version)
+                for index, existing in enumerate(updated_metadata):
+                    if existing.name == dep_name and existing.version == version:
+                        updated_metadata[index] = local_metadata
+                        break
+                else:
+                    updated_metadata.append(local_metadata)
+                continue
 
             license, copyright, pkg_data = self._fetch_npm_registry_metadata(
                 dep_name, version
@@ -1094,6 +1179,7 @@ class NpmMetadataCollectionStrategy(MetadataCollectionStrategy):
         if not source_code_ref:
             return updated_metadata
         project_path = source_code_ref.local_full_path
+        self._npm_source_ref = source_code_ref
 
         package_json_path = path_join(project_path, "package.json")
         if not path_exists(package_json_path):

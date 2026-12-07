@@ -270,7 +270,7 @@ def test_npm_collection_strategy_adds_npm_metadata(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -389,7 +389,7 @@ def test_npm_collection_strategy_extracts_transitive_dependencies(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -464,7 +464,7 @@ def test_npm_collection_strategy_avoids_duplicates_and_respects_only_transitive(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -518,7 +518,7 @@ def test_npm_collection_strategy_handles_missing_packages_key(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -592,7 +592,7 @@ def test_npm_collection_strategy_handles_missing_root_package(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -662,7 +662,7 @@ def test_npm_collection_strategy_handles_registry_api_failures(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -730,7 +730,7 @@ def test_npm_collection_strategy_logs_warning_on_non_200_response(
         cwd="cache_dir/org_package1",
     )
     mock_run_command.assert_any_call(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="cache_dir/org_package1",
     )
     mock_output_from_command.assert_not_called()
@@ -3443,7 +3443,7 @@ def test_npm_list_ignores_stderr_warnings(
         for record in caplog.records
     )
     mock_run_command.assert_called_once_with(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="/test/path",
     )
 
@@ -3500,7 +3500,7 @@ def test_npm_list_handles_nonzero_exit_code(
     )
     assert any(expected_warning in record.message for record in caplog.records)
     mock_run_command.assert_called_once_with(
-        ["npm", "list", "--json", "--omit=dev", "--all"],
+        ["npm", "list", "--json", "--long", "--omit=dev", "--all"],
         cwd="/test/path",
     )
 
@@ -4344,6 +4344,7 @@ def _assert_npm_project_scanned(
                     "npm",
                     "list",
                     "--json",
+                    "--long",
                     "--omit=dev",
                     "--all",
                     "--include-workspace-root=false",
@@ -4897,6 +4898,7 @@ def test_npm_list_preserves_shared_workspace_subtree(
             "npm",
             "list",
             "--json",
+            "--long",
             "--omit=dev",
             "--all",
             "--include-workspace-root=false",
@@ -4905,3 +4907,276 @@ def test_npm_list_preserves_shared_workspace_subtree(
     )
     source_code_manager.get_canonical_urls.assert_called_once_with("package1")
     source_code_manager.get_code.assert_not_called()
+
+
+def test_npm_collection_strategy_keeps_subdirectory_of_canonical_top_package(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    source_code_manager_mock = mocker.Mock()
+    source_code_manager_mock.get_canonical_urls.return_value = (
+        "https://github.com/org/monorepo",
+        "https://api.github.com/repos/org/monorepo",
+    )
+
+    strategy = NpmMetadataCollectionStrategy(
+        "https://github.com/old-org/monorepo/tree/main/packages/core",
+        source_code_manager_mock,
+        ProjectScope.ALL,
+    )
+
+    assert (
+        strategy.top_package
+        == "https://github.com/org/monorepo/tree/main/packages/core"
+    )
+    source_code_manager_mock.get_canonical_urls.assert_called_once_with(
+        "https://github.com/old-org/monorepo/tree/main/packages/core"
+    )
+
+
+def test_npm_collection_strategy_enriches_root_when_github_sbom_strips_tree_ref(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    source_code_manager_mock = mocker.Mock()
+    source_code_manager_mock.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        "https://api.github.com/repos/org/repo",
+    )
+    source_code_manager_mock.get_subdirectory_path.return_value = ""
+    strategy = NpmMetadataCollectionStrategy(
+        "https://github.com/org/repo/tree/main",
+        source_code_manager_mock,
+        ProjectScope.ALL,
+    )
+    metadata = [
+        Metadata(
+            name="github.com/org/repo",
+            version=None,
+            origin="https://github.com/org/repo",
+            local_src_path=None,
+            license=[],
+            copyright=[],
+        )
+    ]
+
+    strategy._enrich_root_package_from_package_json(
+        {"name": "my-pkg", "version": "1.2.3", "license": "MIT"}, metadata
+    )
+
+    assert metadata[0].name == "my-pkg"
+    assert metadata[0].version == "1.2.3"
+    assert metadata[0].license == ["MIT"]
+
+
+def test_npm_collection_strategy_subdirectory_does_not_corrupt_parent_root_dependency(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    source_code_manager_mock = mocker.Mock()
+    source_code_manager_mock.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        "https://api.github.com/repos/org/repo",
+    )
+    source_code_manager_mock.get_subdirectory_path.return_value = "/packages/ui"
+    strategy = NpmMetadataCollectionStrategy(
+        "https://github.com/org/repo/tree/main/packages/ui",
+        source_code_manager_mock,
+        ProjectScope.ONLY_TRANSITIVE_DEPENDENCIES,
+    )
+    parent_dep = Metadata(
+        name="github.com/org/repo",
+        version="2.0.0",
+        origin="https://github.com/org/repo",
+        local_src_path=None,
+        license=["Apache-2.0"],
+        copyright=["Parent"],
+    )
+
+    strategy._enrich_root_package_from_package_json(
+        {"name": "ui-pkg", "version": "1.0.0", "license": "MIT"}, [parent_dep]
+    )
+
+    assert parent_dep.name == "github.com/org/repo"
+    assert parent_dep.version == "2.0.0"
+    assert parent_dep.license == ["Apache-2.0"]
+
+
+@pytest.mark.parametrize(
+    "dependency_path,manifest,expected_license,expected_local_path",
+    [
+        (
+            "/checkout/node_modules/@scope/shared",
+            {
+                "name": "@scope/shared",
+                "version": "1.0.0",
+                "license": "MIT",
+                "author": "Local Maintainer",
+            },
+            ["MIT"],
+            "/checkout/packages/shared",
+        ),
+        (
+            "/checkout/node_modules/shared_archive",
+            {
+                "name": "@scope/shared",
+                "version": "1.0.0",
+                "license": "MIT",
+                "author": "Local Maintainer",
+                "repository": "https://github.com/upstream/shared",
+            },
+            ["MIT"],
+            "/checkout/node_modules/shared_archive",
+        ),
+        (None, {}, [], None),
+        ("/outside/shared", {}, [], None),
+        ("/checkout/node_modules/@scope/shared", "not-json", [], None),
+        (
+            "/checkout/node_modules/@scope/shared",
+            {"name": "@scope/shared", "version": "2.0.0", "license": "MIT"},
+            [],
+            None,
+        ),
+    ],
+)
+def test_scoped_workspace_dependency_uses_local_manifest_without_registry_fallback(
+    mocker: pytest_mock.MockFixture,
+    dependency_path: str | None,
+    manifest: dict[str, Any] | str,
+    expected_license: list[str],
+    expected_local_path: str | None,
+) -> None:
+    url = "https://github.com/org/repo/tree/main/packages/member"
+    scm = mocker.Mock()
+    scm.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        "https://api.github.com/repos/org/repo",
+    )
+    scm.get_subdirectory_path.return_value = "/packages/member"
+    scm.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path="/checkout",
+        local_full_path="/checkout/packages/member",
+    )
+    module = (
+        "dd_license_attribution.metadata_collector.strategies.npm_collection_strategy."
+    )
+    exists = mocker.patch(
+        module + "path_exists", side_effect=lambda path: path.endswith("/package.json")
+    )
+    resolve = mocker.patch(
+        module + "real_path",
+        side_effect=lambda path: (
+            "/checkout/packages/shared"
+            if path == "/checkout/node_modules/@scope/shared"
+            else path
+        ),
+    )
+    root_manifest = {"name": "@scope/member", "version": "1.0.0", "license": "MIT"}
+
+    def read(path: str) -> str:
+        if path == "/checkout/packages/member/package.json":
+            return json.dumps(root_manifest)
+        assert path == (
+            "/checkout/node_modules/shared_archive/package.json"
+            if dependency_path == "/checkout/node_modules/shared_archive"
+            else "/checkout/packages/shared/package.json"
+        )
+        return manifest if isinstance(manifest, str) else json.dumps(manifest)
+
+    read_file = mocker.patch(module + "open_file", side_effect=read)
+    local_entry: dict[str, Any] = {
+        "version": "1.0.0",
+        "resolved": (
+            "file:vendor/shared-1.0.0.tgz"
+            if dependency_path == "/checkout/node_modules/shared_archive"
+            else "file:../packages/shared"
+        ),
+    }
+    if dependency_path is not None:
+        local_entry["path"] = dependency_path
+    response = {
+        "name": "workspace",
+        "dependencies": {
+            "@scope/member": {
+                "version": "1.0.0",
+                "resolved": "file:../packages/member",
+                "dependencies": {
+                    "@scope/shared": local_entry,
+                    "public-dep": {"version": "3.0.0"},
+                },
+            },
+        },
+    }
+    run = mocker.patch(
+        module + "run_command_with_check",
+        side_effect=[
+            (0, "", ""),
+            (0, json.dumps(response), ""),
+        ],
+    )
+    registry_response = mocker.Mock()
+    registry_response.status_code = 200
+    registry_response.json.return_value = {
+        "license": "Apache-2.0",
+        "author": "Registry Publisher",
+        "repository": {"url": "https://github.com/public/dependency"},
+    }
+    registry = mocker.patch(module + "requests.get", return_value=registry_response)
+    strategy = NpmMetadataCollectionStrategy(
+        url, scm, ProjectScope.ONLY_TRANSITIVE_DEPENDENCIES
+    )
+    seed = Metadata(
+        name=url.removeprefix("https://"),
+        origin=url,
+        version=None,
+        local_src_path=None,
+        license=[],
+        copyright=[],
+    )
+    rows = strategy.augment_metadata([seed])
+    local = next(row for row in rows if row.name == "@scope/shared")
+    assert local.license == expected_license
+    assert local.local_src_path == expected_local_path
+    if expected_local_path:
+        assert local.copyright == ["Local Maintainer"]
+        assert local.origin == (
+            "https://github.com/upstream/shared"
+            if dependency_path == "/checkout/node_modules/shared_archive"
+            else "https://github.com/org/repo/tree/main/packages/shared"
+        )
+    registry.assert_called_once_with(
+        "https://registry.npmjs.org/public-dep/3.0.0", timeout=5
+    )
+    scm.get_canonical_urls.assert_called_once_with(url)
+    scm.get_code.assert_called_once_with(url)
+    exists.assert_any_call("/checkout/packages/member/package.json")
+    read_file.assert_any_call("/checkout/packages/member/package.json")
+    if dependency_path and dependency_path.startswith("/checkout/"):
+        read_file.assert_any_call(
+            "/checkout/node_modules/shared_archive/package.json"
+            if dependency_path == "/checkout/node_modules/shared_archive"
+            else "/checkout/packages/shared/package.json"
+        )
+    else:
+        read_file.assert_called_once_with("/checkout/packages/member/package.json")
+    run.assert_has_calls(
+        [
+            mock.call(
+                ["npm", "install", "--omit=dev", "--ignore-scripts"],
+                cwd="/checkout/packages/member",
+            ),
+            mock.call(
+                [
+                    "npm",
+                    "list",
+                    "--json",
+                    "--long",
+                    "--omit=dev",
+                    "--all",
+                    "--include-workspace-root=false",
+                ],
+                cwd="/checkout/packages/member",
+            ),
+        ]
+    )
+    if resolve.called:
+        resolve.assert_any_call("/checkout")

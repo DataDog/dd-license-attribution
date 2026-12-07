@@ -7,6 +7,7 @@
 
 import json
 import logging
+import posixpath
 from unittest.mock import Mock, call
 
 import pytest
@@ -81,6 +82,36 @@ def _source_code_manager() -> Mock:
         local_full_path="/cache/org-project",
     )
     return source_code_manager
+
+
+def _mock_cargo_workspace(mocker: pytest_mock.MockFixture) -> tuple[Mock, Mock]:
+    prefix = "dd_license_attribution.metadata_collector.strategies.rust_crates_io_collection_strategy."
+    run = mocker.patch(
+        prefix + "run_command_with_check",
+        return_value=(0, "/cache/org-project/Cargo.toml\n", ""),
+    )
+    real = mocker.patch(prefix + "real_path", side_effect=posixpath.normpath)
+    return run, real
+
+
+def _assert_cargo_workspace(run: Mock, real: Mock, projects: list[str]) -> None:
+    assert run.mock_calls == [
+        call(
+            ["cargo", "locate-project", "--workspace", "--message-format", "plain"],
+            cwd=project,
+            timeout=30,
+        )
+        for project in projects
+    ]
+    assert real.mock_calls == [
+        item
+        for project in projects
+        for item in [
+            call("/cache/org-project/Cargo.toml/.."),
+            call("/cache/org-project"),
+            call(project),
+        ]
+    ]
 
 
 def test_enriches_locked_and_path_dependency_metadata_without_overwriting(
@@ -633,6 +664,10 @@ def test_crate_authors_download_url_encodes_semver_build_metadata(
 def test_repository_mode_ignores_manifest_ranges_without_lockfile(
     mocker: pytest_mock.MockFixture,
 ) -> None:
+    run = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.rust_crates_io_collection_strategy.run_command_with_check",
+        return_value=(1, "", "No lockfile"),
+    )
     source_code_manager = _source_code_manager()
     mock_walk = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies."
@@ -681,16 +716,22 @@ def test_repository_mode_ignores_manifest_ranges_without_lockfile(
     mock_walk.assert_called_once_with("/cache/org-project")
     mock_path_exists.assert_has_calls(
         [
-            call("/cache/org-project/crate/Cargo.lock"),
-            call("/cache/org-project/Cargo.lock"),
             call("/cache/org-project/crate/Cargo.toml"),
-            call("/cache/org-project/crate/nested/Cargo.lock"),
-            call("/cache/org-project/crate/Cargo.lock"),
-            call("/cache/org-project/Cargo.lock"),
+            call("/cache/org-project/crate/Cargo.toml"),
+            call("/cache/org-project/crate/nested/Cargo.toml"),
             call("/cache/org-project/crate/nested/Cargo.toml"),
         ]
     )
-    assert mock_path_exists.call_count == 7
+    run.assert_has_calls(
+        [
+            call(
+                ["cargo", "locate-project", "--workspace", "--message-format", "plain"],
+                cwd=path,
+                timeout=30,
+            )
+            for path in ["/cache/org-project/crate", "/cache/org-project/crate/nested"]
+        ]
+    )
     mock_open_file.assert_has_calls(
         [
             call("/cache/org-project/crate/Cargo.toml"),
@@ -1501,6 +1542,7 @@ def test_invalid_cargo_file_is_ignored(
 def test_ancestor_cargo_lock_scopes_to_selected_member_and_excludes_git_same_name(
     mocker: pytest_mock.MockFixture,
 ) -> None:
+    cargo_run, cargo_real = _mock_cargo_workspace(mocker)
     source_code_manager = _source_code_manager()
     source_code_manager.get_code.return_value = SourceCodeReference(
         repo_url="https://github.com/org/project",
@@ -1635,11 +1677,15 @@ serde = "1.0"
         _metadata("other-only", None),
     ]
     assert mock_download.call_count == 2
+    _assert_cargo_workspace(
+        cargo_run, cargo_real, ["/cache/org-project/crates/member-a"]
+    )
 
 
 def test_ancestor_cargo_lock_ignores_unrelated_crates_when_member_unmatched(
     mocker: pytest_mock.MockFixture,
 ) -> None:
+    cargo_run, cargo_real = _mock_cargo_workspace(mocker)
     source_code_manager = _source_code_manager()
     source_code_manager.get_code.return_value = SourceCodeReference(
         repo_url="https://github.com/org/project",
@@ -1690,6 +1736,7 @@ def test_ancestor_cargo_lock_ignores_unrelated_crates_when_member_unmatched(
 
     assert result == [_metadata("serde", None)]
     mock_download.assert_not_called()
+    _assert_cargo_workspace(cargo_run, cargo_real, ["/cache/org-project/crates/orphan"])
 
 
 @pytest.mark.parametrize(
@@ -1705,6 +1752,7 @@ def test_ancestor_cargo_lock_handles_missing_or_unusable_member_manifest(
     mocker: pytest_mock.MockFixture,
     manifest_content: str | None,
 ) -> None:
+    cargo_run, cargo_real = _mock_cargo_workspace(mocker)
     source_code_manager = _source_code_manager()
     source_code_manager.get_code.return_value = SourceCodeReference(
         repo_url="https://github.com/org/project",
@@ -1750,10 +1798,17 @@ def test_ancestor_cargo_lock_handles_missing_or_unusable_member_manifest(
         [mark_rust_metadata(_metadata("serde", None))]
     ) == [_metadata("serde", None)]
 
+    _assert_cargo_workspace(
+        cargo_run,
+        cargo_real,
+        ["/cache/org-project/crates/sub"] if manifest_content is not None else [],
+    )
+
 
 def test_merging_multiple_workspace_members_preserves_non_crates_io_source(
     mocker: pytest_mock.MockFixture,
 ) -> None:
+    cargo_run, cargo_real = _mock_cargo_workspace(mocker)
     source_code_manager = _source_code_manager()
     source_code_manager.get_code.return_value = SourceCodeReference(
         repo_url="https://github.com/org/project",
@@ -1882,6 +1937,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         ),
     ]
     assert mock_download.call_count == 2
+    _assert_cargo_workspace(
+        cargo_run,
+        cargo_real,
+        ["/cache/org-project/crates/member-a", "/cache/org-project/crates/member-b"],
+    )
 
 
 def test_direct_ecosystem_rust_mode_preserves_root_crate_enrichment_with_lockfile(
@@ -2393,6 +2453,7 @@ def _assert_ancestor_dependency_enrichment(
     lockfile: str,
     member_manifest: str = '[package]\nname = "member"\nversion = "0.1.0"\n',
 ) -> None:
+    cargo_run, cargo_real = _mock_cargo_workspace(mocker)
     member_path = "/cache/org-project/member"
     top_package = "https://github.com/org/project/tree/main/member"
     source_code_manager = _source_code_manager()
@@ -2451,7 +2512,7 @@ def _assert_ancestor_dependency_enrichment(
     mock_walk.assert_called_once_with(member_path)
     mock_exists.assert_has_calls(
         [
-            call(member_path + "/Cargo.lock"),
+            call(member_path + "/Cargo.toml"),
             call("/cache/org-project/Cargo.lock"),
             call(member_path + "/Cargo.toml"),
             call(member_path + "/Cargo.toml"),
@@ -2469,6 +2530,7 @@ def _assert_ancestor_dependency_enrichment(
     mock_download.assert_called_once_with(
         f"{CRATES_IO_API_BASE_URL}/leaf", user_agent=DDLA_USER_AGENT
     )
+    _assert_cargo_workspace(cargo_run, cargo_real, ["/cache/org-project/member"])
 
 
 @pytest.mark.parametrize(
@@ -2672,3 +2734,125 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 """,
     )
+
+
+@pytest.mark.parametrize(
+    "cargo_case", ["ok", "failed", "empty", "unavailable", "outside", "no-lock"]
+)
+@pytest.mark.parametrize(
+    "stale_directory", ["/checkout/crates", "/checkout/crates/member"]
+)
+def test_scoped_member_uses_cargo_workspace_lock_instead_of_nearer_stale_lock(
+    mocker: pytest_mock.MockFixture, stale_directory: str, cargo_case: str
+) -> None:
+    module = "dd_license_attribution.metadata_collector.strategies.rust_crates_io_collection_strategy."
+    project = "/checkout/crates/member"
+    scm = _source_code_manager()
+    scm.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/project",
+        branch="main",
+        local_root_path="/checkout",
+        local_full_path=project,
+    )
+    walk = mocker.patch(
+        module + "walk_directory", return_value=[(project, [], ["Cargo.toml"])]
+    )
+    join = mocker.patch(module + "path_join", side_effect=posixpath.join)
+    normalize = mocker.patch(module + "normalize_path", side_effect=posixpath.normpath)
+    real = mocker.patch(module + "real_path", side_effect=posixpath.normpath)
+    files = {
+        "/checkout/Cargo.toml": '[workspace]\nmembers=["crates/member"]\n',
+        project
+        + "/Cargo.toml": '[package]\nname="member"\nversion="1.0.0"\n[dependencies]\nserde="1"\n',
+        "/checkout/Cargo.lock": """[[package]]
+name = "member"
+version = "1.0.0"
+dependencies = ["serde 1.0.228"]
+[[package]]
+name = "serde"
+version = "1.0.228"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+""",
+        stale_directory
+        + "/Cargo.lock": '[[package]]\nname="unrelated"\nversion="0.1.0"\n',
+    }
+    if cargo_case == "no-lock":
+        files.pop("/checkout/Cargo.lock")
+    exists = mocker.patch(
+        module + "path_exists", side_effect=lambda path: path in files
+    )
+    read = mocker.patch(module + "open_file", side_effect=files.__getitem__)
+    run = mocker.patch(
+        module + "run_command_with_check",
+        return_value=(
+            1 if cargo_case == "failed" else 0,
+            (
+                ""
+                if cargo_case == "empty"
+                else (
+                    "/outside/Cargo.toml\n"
+                    if cargo_case == "outside"
+                    else "/checkout/Cargo.toml\n"
+                )
+            ),
+            "",
+        ),
+        side_effect=(
+            OSError("Cargo unavailable") if cargo_case == "unavailable" else None
+        ),
+    )
+    download = mocker.patch(
+        module + "download_bounded",
+        return_value=_crate_response(
+            "serde", "1.0.228", repository="https://github.com/serde-rs/serde"
+        ),
+    )
+    strategy = RustCratesIoMetadataCollectionStrategy(
+        "https://github.com/org/project/tree/main/crates/member", scm
+    )
+
+    rows = strategy.augment_metadata(
+        [mark_rust_metadata(_metadata("serde", None, copyright=["Serde Developers"]))]
+    )
+
+    if cargo_case == "ok":
+        assert rows == [
+            _metadata(
+                "serde",
+                "1.0.228",
+                origin="https://github.com/serde-rs/serde",
+                license=["MIT OR Apache-2.0"],
+                copyright=["Serde Developers"],
+            )
+        ]
+    else:
+        assert rows == [_metadata("serde", None, copyright=["Serde Developers"])]
+    run.assert_called_once_with(
+        ["cargo", "locate-project", "--workspace", "--message-format", "plain"],
+        cwd=project,
+        timeout=30,
+    )
+    if cargo_case == "ok":
+        read.assert_any_call("/checkout/Cargo.lock")
+        download.assert_called_once_with(
+            "https://crates.io/api/v1/crates/serde", user_agent=DDLA_USER_AGENT
+        )
+    else:
+        assert mocker.call("/checkout/Cargo.lock") not in read.call_args_list
+        download.assert_not_called()
+    assert mocker.call(stale_directory + "/Cargo.lock") not in read.call_args_list
+    scm.get_code.assert_called_once_with(
+        "https://github.com/org/project/tree/main/crates/member"
+    )
+    walk.assert_called_once_with(project)
+    exists.assert_any_call(project + "/Cargo.toml")
+    join.assert_any_call(project, "Cargo.toml")
+    normalize.assert_any_call(project)
+    if cargo_case in {"ok", "no-lock", "outside"}:
+        real.assert_any_call(
+            "/outside/Cargo.toml/.."
+            if cargo_case == "outside"
+            else "/checkout/Cargo.toml/.."
+        )
+    else:
+        real.assert_not_called()
