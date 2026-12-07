@@ -6,6 +6,7 @@
 # Copyright 2024-present Datadog, Inc.
 
 import json
+import os
 from unittest.mock import call
 
 import pytest
@@ -1799,8 +1800,6 @@ def test_gopkg_only_root_project_excludes_nested_and_workspace_main_modules(
 def test_gopkg_only_root_project_matches_relative_cache_dir_against_absolute_go_dir(
     mocker: pytest_mock.MockFixture,
 ) -> None:
-    import os
-
     mock_source_code_manager = mocker.Mock()
     mock_source_code_manager.get_canonical_urls.return_value = (
         "https://github.com/org/monorepo",
@@ -1854,8 +1853,6 @@ def test_gopkg_only_root_project_matches_original_seed_after_repo_rename(
     mocker: pytest_mock.MockFixture,
     single_module: bool,
 ) -> None:
-    import os
-
     mock_source_code_manager = mocker.Mock()
     mock_source_code_manager.get_canonical_urls.return_value = (
         "https://github.com/new-org/new-repo",
@@ -1915,8 +1912,6 @@ def test_gopkg_only_root_project_matches_original_seed_after_repo_rename(
 def test_gopkg_only_root_project_ignores_nested_module_requiring_older_selected_module(
     mocker: pytest_mock.MockFixture,
 ) -> None:
-    import os
-
     mock_source_code_manager = mocker.Mock()
     mock_source_code_manager.get_canonical_urls.return_value = (
         "https://github.com/org/monorepo",
