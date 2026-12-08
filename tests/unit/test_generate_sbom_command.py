@@ -10,8 +10,10 @@ from pathlib import Path
 from unittest.mock import ANY, Mock, call, patch
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
+from dd_license_attribution.cli.generate_sbom_command import _flag_hint
 from dd_license_attribution.cli.main_cli import app
 from dd_license_attribution.metadata_collector.metadata import Metadata
 
@@ -1468,3 +1470,21 @@ def test_generate_sbom_verifies_nonempty_subdirectory_via_get_code_when_no_check
     assert result.exit_code == 1
     mock_source_code_manager.return_value.get_code.assert_called_once_with(url)
     mock_csv_reporting_writter.return_value.write.assert_not_called()
+
+
+def test_flag_hint_renders_single_opt_quoted() -> None:
+    param = Mock(spec=typer.CallbackParam)
+    param.opts = ["--cache-dir"]
+
+    hint = _flag_hint(param)
+
+    assert hint == "'--cache-dir'"
+
+
+def test_flag_hint_renders_multiple_opts_space_slash_joined() -> None:
+    param = Mock(spec=typer.CallbackParam)
+    param.opts = ["--dir", "--directory"]
+
+    hint = _flag_hint(param)
+
+    assert hint == "'--dir' / '--directory'"
