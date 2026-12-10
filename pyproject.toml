@@ -64,7 +64,7 @@ dev = [
     "ruff==0.17.6",
     "mutmut==3.9.0",
     "pytest-timeout==2.4.0",
-    "types-pytz==2026.6.0.20261122",
+    "types-pytz==2026.6.0.20261206",
     "types-requests==2.33.0.20261030"
 ]
 
