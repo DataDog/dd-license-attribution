@@ -44,8 +44,7 @@ jobs:
           SRC_FILES=$(git diff --name-only "${BASE}" "${HEAD}" \
             | grep '^src/dd_license_attribution/.*\.py$' \
             | grep -v '/cli/' \
-            | grep -v '/adaptors/' \
-            | grep -v '/config/') || true
+            | grep -v '/adaptors/') || true
 
           # Source files corresponding to changed test files (test_X.py -> X.py)
           TEST_DERIVED=$(git diff --name-only "${BASE}" "${HEAD}" \
@@ -53,7 +52,7 @@ jobs:
             | sed 's|tests/unit/test_||' \
             | while IFS= read -r basename; do
                 find src/dd_license_attribution -name "$basename" \
-                  ! -path '*/cli/*' ! -path '*/adaptors/*' ! -path '*/config/*' \
+                  ! -path '*/cli/*' ! -path '*/adaptors/*' \
                   2>/dev/null
               done) || true
 

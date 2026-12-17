@@ -175,12 +175,18 @@ class GitHubSbomMetadataCollectionStrategy(MetadataCollectionStrategy):
         github_client: GitHub,
         source_code_manager: SourceCodeManager,
         project_scope: ProjectScope,
+        company_suffixes: list[str] | None = None,
     ) -> None:
         self.client = github_client
         self.source_code_manager = source_code_manager
-        self.company_suffixes_sometimes_used_after_commas = (
-            string_formatting_config.default_config.preset_company_suffixes
-        )
+        self.company_suffixes_sometimes_used_after_commas = [
+            suffix.lower()
+            for suffix in (
+                string_formatting_config.default_config.preset_company_suffixes
+                if company_suffixes is None
+                else company_suffixes
+            )
+        ]
         self.splitter = CustomSplit(
             protected_terms=self.company_suffixes_sometimes_used_after_commas
         )

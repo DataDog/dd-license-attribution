@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Explicit `--config PATH` versioned JSON settings and repeatable replacement/clear flags for ScanCode license/copyright filenames, cautionary license prefixes, recognized SPDX identifiers, and company suffixes. Settings resolve per field as CLI > file > defaults, without automatic discovery or cross-run state changes, for `generate-sbom` and its CSV alias. Configuration, mirror, and metadata-override files are validated before package resolution or collection. See the [configuration guide](docs/configuration.md) for formats, validation, deep-scanning conflicts, and replacement risks.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added
@@ -51,12 +54,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Python projects with no installable dependency source no longer get a scan environment whose only content is the virtualenv's bootstrap toolchain: `PythonEnvManager.get_environment` now returns no environment for a project with neither a `pylock.toml` nor a build manifest (`pyproject.toml`/`setup.py`) - before even creating one - and also for a lock-only project whose `pylock.toml` install fails with no build manifest for the unpinned `pip install .` fallback. Previously such projects (e.g. only a `requirements.txt` or `Pipfile`) produced a bare or partly pruned virtualenv whose `pip list` enumeration reported the venv's own pip as a spurious dependency row in the SBOM while the declared dependencies were omitted; the PyPI collection strategy now cleanly skips enumeration for them instead.
 
 ### Changed
-- The classic single-pass collector has been removed: the three-phase collector (pre-find / find / enrich, previously gated behind `--experimental-strategy`) is now the only collection strategy for `generate-sbom`. Output is unchanged — before the switch, both paths were validated at full scale (all npm/Python packages and 1,130 Go packages) with indistinguishable results. `--experimental-strategy` is now a deprecated no-op: the flag is kept for backward compatibility (the composite GitHub Action still passes it through) and as the gate for future strategy improvements; passing it has no effect on collection (OSPO-791).
+- The classic single-pass collector has been removed: the three-phase collector (pre-find / find / enrich, previously gated behind `--experimental-strategy`) is now the only collection strategy for `generate-sbom`. Output is unchanged — before the switch, both paths were validated at full scale (all npm/Python packages and 1,130 Go packages) with indistinguishable results. `--experimental-strategy` is now a deprecated no-op: the flag is kept for backward compatibility (the composite GitHub Action still passes it through) and as the gate for future strategy improvements; passing it has no effect on collection.
 
 ## [0.7.2] - 2026-10-02
 
 ### Fixed
-- Go ecosystem scans (`--ecosystem go`) no longer fail with empty output for modules whose root directory contains no importable Go package — either no Go files at the module root (e.g. `github.com/DataDog/package-blast-radius`, whose code lives under `cmd/` and `internal/`) or a `package main` root that Go refuses to import (e.g. `github.com/mgechev/revive`): the synthetic project's blank import made `go mod tidy` or `go list` fail, which aborted the whole run. The resolver now detects both failures and falls back to module-graph resolution - the requirement added by `go get` is kept, the module sources are downloaded at their pinned versions, and dependencies are enumerated with `go list -m all` (OSPO-158).
+- Go ecosystem scans (`--ecosystem go`) no longer fail with empty output for modules whose root directory contains no importable Go package — either no Go files at the module root (e.g. `github.com/DataDog/package-blast-radius`, whose code lives under `cmd/` and `internal/`) or a `package main` root that Go refuses to import (e.g. `github.com/mgechev/revive`): the synthetic project's blank import made `go mod tidy` or `go list` fail, which aborted the whole run. The resolver now detects both failures and falls back to module-graph resolution - the requirement added by `go get` is kept, the module sources are downloaded at their pinned versions, and dependencies are enumerated with `go list -m all`.
 - Rust crate author lookups no longer read the first archive member ending in `/Cargo.toml` (which a nested manifest such as a test fixture could shadow ahead of the real one); the crates.io source archive is now searched for the exact root member `{crate}-{version}/Cargo.toml`, preventing wrong copyright attribution for crates containing nested manifests.
 - Rust crates.io metadata and author lookups now URL-encode crate names and versions (via `urllib.parse.quote`) in crates.io API URLs, preventing malformed requests for crates or versions containing URL-reserved characters.
 

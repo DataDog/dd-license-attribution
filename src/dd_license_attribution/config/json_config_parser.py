@@ -5,12 +5,9 @@
 # This product includes software developed at Datadog (https://www.datadoghq.com/).
 # Copyright 2024-present Datadog, Inc.
 
-import json
 import logging
 
-# Get application-specific logger
-logger = logging.getLogger("dd_license_attribution")
-
+from dd_license_attribution.adaptors.json import JSONDecodeError, decode_json
 from dd_license_attribution.adaptors.os import open_file
 from dd_license_attribution.artifact_management.source_code_manager import (
     MirrorSpec,
@@ -20,6 +17,8 @@ from dd_license_attribution.metadata_collector.strategies.override_strategy impo
     OverrideCollectionStrategy,
     OverrideRule,
 )
+
+logger = logging.getLogger("dd_license_attribution")
 
 
 class JsonConfigParser:
@@ -93,7 +92,7 @@ class JsonConfigParser:
             ValueError: If the mirror configuration format is invalid
         """
         try:
-            mirror_configs = json.loads(open_file(mirror_file_path))
+            mirror_configs = decode_json(open_file(mirror_file_path))
             mirrors = []
             for config in mirror_configs:
                 ref_mapping = None
@@ -112,7 +111,7 @@ class JsonConfigParser:
         except FileNotFoundError:
             logger.error("Mirror configuration file not found: %s", mirror_file_path)
             raise
-        except json.JSONDecodeError:
+        except JSONDecodeError:
             logger.error(
                 "Invalid JSON in mirror configuration file: %s", mirror_file_path
             )
@@ -137,7 +136,7 @@ class JsonConfigParser:
             ValueError: If the override configuration format is invalid
         """
         try:
-            override_rules_json = json.loads(open_file(override_file_path))
+            override_rules_json = decode_json(open_file(override_file_path))
             override_rules = OverrideCollectionStrategy.json_to_override_rules(
                 override_rules_json
             )
@@ -145,7 +144,7 @@ class JsonConfigParser:
         except FileNotFoundError:
             logger.error("Override spec file not found: %s", override_file_path)
             raise
-        except json.JSONDecodeError:
+        except JSONDecodeError:
             logger.error("Invalid JSON in override spec file: %s", override_file_path)
             raise
         except (OSError, ValueError) as e:

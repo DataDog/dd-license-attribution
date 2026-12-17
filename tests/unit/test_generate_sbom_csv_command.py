@@ -12,6 +12,7 @@ from unittest.mock import ANY, Mock, patch
 import pytest
 from typer.testing import CliRunner
 
+from dd_license_attribution.adaptors.json import JSONDecodeError
 from dd_license_attribution.artifact_management.artifact_manager import (
     SourceCodeReference,
 )
@@ -337,6 +338,7 @@ def test_missing_package() -> None:
     assert "package" in result.stderr.lower()
 
 
+@patch("dd_license_attribution.config.json_config_parser.decode_json")
 @patch("dd_license_attribution.config.json_config_parser.open_file")
 @patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
@@ -348,8 +350,10 @@ def test_use_mirrors_invalid_json(
     mock_source_code_manager: Mock,
     mock_github: Mock,
     mock_open_file: Mock,
+    mock_decoder: Mock,
 ) -> None:
-    mock_open_file.return_value = "invalid json"
+    mock_open_file.return_value = "invalid document"
+    mock_decoder.side_effect = JSONDecodeError("invalid document", "bad", 0)
     mock_three_phase_collector.return_value.collect_metadata.return_value = []
     result = runner.invoke(
         app,
@@ -365,8 +369,15 @@ def test_use_mirrors_invalid_json(
     )
     assert result.exit_code == 1
     assert "Invalid JSON in mirror configuration file: test.json" in result.stderr
+    mock_open_file.assert_called_once_with("test.json")
+    mock_decoder.assert_called_once_with("invalid document")
+    mock_github.assert_not_called()
+    mock_source_code_manager.assert_not_called()
+    mock_python_env_manager.assert_not_called()
+    mock_three_phase_collector.assert_not_called()
 
 
+@patch("dd_license_attribution.config.json_config_parser.decode_json")
 @patch("dd_license_attribution.config.json_config_parser.open_file")
 @patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
@@ -378,16 +389,16 @@ def test_use_mirrors_valid_config(
     mock_source_code_manager: Mock,
     mock_github: Mock,
     mock_open_file: Mock,
+    mock_decoder: Mock,
 ) -> None:
-    mock_open_file.return_value = """[
+    mock_open_file.return_value = "mirrors document"
+    mock_decoder.return_value = [
         {
             "original_url": "https://github.com/DataDog/test",
             "mirror_url": "https://github.com/mirror/test",
-            "ref_mapping": {
-                "branch:main": "branch:development"
-            }
+            "ref_mapping": {"branch:main": "branch:development"},
         }
-    ]"""
+    ]
     mock_three_phase_collector.return_value.collect_metadata.return_value = []
     mock_source_code_manager.return_value.get_canonical_urls.return_value = (
         "test",
@@ -406,6 +417,19 @@ def test_use_mirrors_valid_config(
         color=False,
     )
     assert result.exit_code == 0
+    mock_open_file.assert_called_once_with("test.json")
+    mock_decoder.assert_called_once_with("mirrors document")
+    mock_github.assert_called_once_with()
+    mock_source_code_manager.assert_called_once_with(
+        ANY, mock_github.return_value, 86400, ANY
+    )
+    mock_python_env_manager.assert_called_once_with(ANY, 86400)
+    mock_three_phase_collector.assert_called_once_with(
+        pre_finders=ANY, finders=ANY, enrichers=ANY, override_strategy=ANY
+    )
+    mock_three_phase_collector.return_value.collect_metadata.assert_called_once_with(
+        "test"
+    )
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.NpmPackageResolver")
@@ -958,8 +982,7 @@ def test_ecosystem_rust_binary_fallback_passes_source_path_to_strategy(
 ) -> None:
     mock_three_phase_collector.return_value.collect_metadata.return_value = []
     mock_rust_resolver.return_value.resolve_package.return_value = (
-        "/tmp/rust_resolve/dd-rust-license-tool/crate-source/"
-        "dd-rust-license-tool-1.0.6"
+        "/tmp/rust_resolve/dd-rust-license-tool/crate-source/dd-rust-license-tool-1.0.6"
     )
 
     result = runner.invoke(

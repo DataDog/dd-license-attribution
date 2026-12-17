@@ -2252,3 +2252,51 @@ def test_github_sbom_collection_strategy_skips_non_default_ref_and_unresolved_pa
     )
     source_code_manager_mock.get_canonical_urls.assert_not_called()
     assert github_client_mock.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    "suffixes,text,expected",
+    [
+        (None, "Example, Inc., Person", {"Example, Inc.", "Person"}),
+        (["CORP"], "Example, CoRp, Person", {"Example, CoRp", "Person"}),
+        ([], "Example, Inc., Person", {"Example", "Inc.", "Person"}),
+    ],
+)
+def test_github_sbom_company_suffix_configuration(
+    mocker: pytest_mock.MockFixture,
+    suffixes: list[str] | None,
+    text: str,
+    expected: set[str],
+) -> None:
+    suffixes = None if suffixes is None else list(suffixes)
+    client, generate, fetch, download = make_success_client(
+        mocker, {"packages": [{"name": "test-package", "copyrightText": text}]}
+    )
+    source = make_source_code_manager_mock(mocker)
+    strategy = GitHubSbomMetadataCollectionStrategy(
+        client, source, ProjectScope.ALL, company_suffixes=suffixes
+    )
+    if suffixes is not None:
+        suffixes.append("Person")
+    result = strategy.augment_metadata(
+        [
+            Metadata(
+                "test-package",
+                None,
+                "https://github.com/test_owner/test_repo",
+                None,
+                [],
+                [],
+            )
+        ]
+    )
+    assert set(result[0].copyright) == expected
+    download.assert_called_once_with(DOWNLOAD_URL)
+    source.get_canonical_urls.assert_called_once_with(
+        "https://github.com/test_owner/test_repo"
+    )
+    source.remaps_default_branch.assert_called_once_with(
+        "https://github.com/test_owner/test_repo"
+    )
+    assert generate.calls == 1
+    assert fetch.calls == 1
