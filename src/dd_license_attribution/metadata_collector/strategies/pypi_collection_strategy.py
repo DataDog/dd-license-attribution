@@ -44,6 +44,7 @@ class PypiMetadataCollectionStrategy(MetadataCollectionStrategy):
         python_env_manager: PythonEnvManager,
         project_scope: ProjectScope,
         local_project_path: str | None = None,
+        company_suffixes: list[str] | None = None,
     ) -> None:
         self.local_project_path = local_project_path
         self.original_top_package = top_package
@@ -66,9 +67,14 @@ class PypiMetadataCollectionStrategy(MetadataCollectionStrategy):
         self.only_transitive = (
             project_scope == ProjectScope.ONLY_TRANSITIVE_DEPENDENCIES
         )
-        self.company_suffixes_sometimes_used_after_commas = (
-            string_formatting_config.default_config.preset_company_suffixes
-        )
+        self.company_suffixes_sometimes_used_after_commas = [
+            suffix.lower()
+            for suffix in (
+                string_formatting_config.default_config.preset_company_suffixes
+                if company_suffixes is None
+                else company_suffixes
+            )
+        ]
         self.splitter = CustomSplit(
             protected_terms=self.company_suffixes_sometimes_used_after_commas
         )

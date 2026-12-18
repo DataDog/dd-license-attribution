@@ -1,6 +1,8 @@
 # Override Configuration Guide
 
-When running dd-license-attribution on your project, you might encounter situations where the automatically detected license information is incorrect, incomplete, or includes unwanted dependencies. The override configuration file allows you to manually correct these issues by defining rules that modify the final dependency report.
+When running dd-license-attribution on your project, you might encounter situations where the automatically detected license information is incorrect, incomplete, or includes unwanted dependencies. The override configuration file allows you to manually correct these issues by defining rules that modify package metadata between collection phases, affecting subsequent collection and the final report.
+
+For the separate `.ddla-config` tool settings and `.ddla-mirrors` source mappings, see the [configuration guide](configuration.md). These files control different concerns; only the tool-settings object requires `schema_version`.
 
 ## What You Can Do with Overrides
 
@@ -298,17 +300,17 @@ To use override rules with dd-license-attribution:
 1. **Create an override configuration file** with your override rules (see examples above)
 2. **Run dd-license-attribution with the `--override-spec` argument**:
    ```bash
-   dd-license-attribution --override-spec path/to/your-overrides.json <repository-url>
+   dd-license-attribution generate-sbom --override-spec path/to/your-overrides.json <repository-url>
    ```
 
 ### Example CLI Usage
 
 ```bash
 # Using a custom override file
-dd-license-attribution --override-spec ./my-overrides.json https://github.com/user/repo
+dd-license-attribution generate-sbom --override-spec ./my-overrides.json https://github.com/user/repo
 
 # Using the conventional .ddla-overrides file
-dd-license-attribution --override-spec ./.ddla-overrides https://github.com/user/repo
+dd-license-attribution generate-sbom --override-spec ./.ddla-overrides https://github.com/user/repo
 ```
 
 ### Best Practice: Commit Override Files to Your Repository
@@ -334,7 +336,7 @@ your-project/
 
 Then reference it in your CI/CD pipeline or documentation:
 ```bash
-dd-license-attribution --override-spec ./.ddla-overrides https://github.com/your-org/your-project
+dd-license-attribution generate-sbom --override-spec ./.ddla-overrides https://github.com/your-org/your-project
 ```
 
 ## Monitoring Unused Rules

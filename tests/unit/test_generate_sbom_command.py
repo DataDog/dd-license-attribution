@@ -5,8 +5,6 @@
 # This product includes software developed at Datadog (https://www.datadoghq.com/).
 # Copyright 2026-present Datadog, Inc.
 
-import json
-from pathlib import Path
 from unittest.mock import ANY, Mock, call, patch
 
 import pytest
@@ -1219,6 +1217,8 @@ def test_generate_sbom_succeeds_when_checkout_succeeded_without_row_local_path(
     )
 
 
+@patch("dd_license_attribution.config.json_config_parser.open_file")
+@patch("dd_license_attribution.config.json_config_parser.decode_json")
 @patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
@@ -1230,28 +1230,23 @@ def test_generate_sbom_metadata_only_replace_override_does_not_mask_failed_depen
     mock_python_env_manager: Mock,
     mock_source_code_manager: Mock,
     mock_github: Mock,
-    tmp_path: Path,
+    mock_decoder: Mock,
+    mock_open_file: Mock,
 ) -> None:
-    override_file = tmp_path / "overrides.json"
-    override_file.write_text(
-        json.dumps(
-            [
-                {
-                    "override_type": "replace",
-                    "target": {
-                        "origin": "https://github.com/org/repo/tree/missing-ref/apis"
-                    },
-                    "replacement": {
-                        "name": "github.com/org/repo/tree/missing-ref/apis",
-                        "origin": "https://github.com/org/repo/tree/missing-ref/apis",
-                        "license": ["Apache-2.0"],
-                        "copyright": ["Org"],
-                    },
-                }
-            ]
-        ),
-        encoding="utf-8",
-    )
+    override_file = "overrides.json"
+    mock_open_file.return_value = "overrides document"
+    mock_decoder.return_value = [
+        {
+            "override_type": "replace",
+            "target": {"origin": "https://github.com/org/repo/tree/missing-ref/apis"},
+            "replacement": {
+                "name": "github.com/org/repo/tree/missing-ref/apis",
+                "origin": "https://github.com/org/repo/tree/missing-ref/apis",
+                "license": ["Apache-2.0"],
+                "copyright": ["Org"],
+            },
+        }
+    ]
 
     def _collect(package: str) -> list[Metadata]:
         override_strategy = mock_three_phase_collector.call_args.kwargs[
@@ -1313,6 +1308,10 @@ def test_generate_sbom_metadata_only_replace_override_does_not_mask_failed_depen
     )
     assert root_only_result.exit_code == 0, root_only_result.output
     mock_csv_reporting_writter.return_value.write.assert_called_once()
+    assert mock_open_file.call_args_list == [call("overrides.json")] * 2
+    mock_open_file.assert_has_calls([call("overrides.json")] * 2)
+    assert mock_decoder.call_args_list == [call("overrides document")] * 2
+    mock_decoder.assert_has_calls([call("overrides document")] * 2)
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.GitHub")

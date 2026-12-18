@@ -23,7 +23,6 @@ import typer
 from agithub.GitHub import GitHub
 from giturlparse import parse as parse_git_url
 
-import dd_license_attribution.config.cli_configs as cli_config
 from dd_license_attribution.adaptors.os import (
     create_dirs,
     path_exists,
@@ -58,6 +57,7 @@ from dd_license_attribution.artifact_management.source_code_manager import (
     keep_tree_path,
 )
 from dd_license_attribution.config import JsonConfigParser
+from dd_license_attribution.config.tool_config import resolve_tool_config
 from dd_license_attribution.metadata_collector import ThreePhaseMetadataCollector
 from dd_license_attribution.metadata_collector.license_checker import LicenseChecker
 from dd_license_attribution.metadata_collector.metadata import Metadata
@@ -574,6 +574,94 @@ def generate_sbom(
             rich_help_panel="Output Options",
         ),
     ] = None,
+    config: Annotated[
+        str | None,
+        typer.Option(
+            "--config",
+            help="Explicit path to a versioned JSON tool-settings object.",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = None,
+    license_file_locations: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--license-file-location",
+            help="Replace license filenames matched by ScanCode (repeatable).",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = None,
+    clear_license_file_locations: Annotated[
+        bool,
+        typer.Option(
+            "--clear-license-file-locations",
+            help="Select an empty license-file-locations collection.",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = False,
+    copyright_file_locations: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--copyright-file-location",
+            help="Replace copyright filenames matched by ScanCode (repeatable).",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = None,
+    clear_copyright_file_locations: Annotated[
+        bool,
+        typer.Option(
+            "--clear-copyright-file-locations",
+            help="Select an empty copyright-file-locations collection.",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = False,
+    cautionary_licenses: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--cautionary-license",
+            help="Replace cautionary license prefixes (repeatable).",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = None,
+    clear_cautionary_licenses: Annotated[
+        bool,
+        typer.Option(
+            "--clear-cautionary-licenses",
+            help="Select an empty cautionary-licenses collection.",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = False,
+    recognized_licenses: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--recognized-license",
+            help="Replace recognized SPDX license identifiers (repeatable).",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = None,
+    clear_recognized_licenses: Annotated[
+        bool,
+        typer.Option(
+            "--clear-recognized-licenses",
+            help="Select an empty recognized-licenses collection.",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = False,
+    company_suffixes: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--company-suffix",
+            help="Replace company suffixes protected during author splitting (repeatable).",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = None,
+    clear_company_suffixes: Annotated[
+        bool,
+        typer.Option(
+            "--clear-company-suffixes",
+            help="Select an empty company-suffixes collection.",
+            rich_help_panel="Tool Configuration",
+        ),
+    ] = False,
 ) -> None:
     """
     Generate an SBOM report of third party dependencies for a given
@@ -645,19 +733,45 @@ def generate_sbom(
     if cache_ttl is None:
         cache_ttl = 86400
 
+    # Validate all selected input files before package resolution or strategy setup.
+    try:
+        tool_config = resolve_tool_config(
+            config,
+            license_file_locations=license_file_locations or None,
+            copyright_file_locations=copyright_file_locations or None,
+            cautionary_licenses=cautionary_licenses or None,
+            recognized_licenses=recognized_licenses or None,
+            company_suffixes=company_suffixes or None,
+            clear_license_file_locations=clear_license_file_locations,
+            clear_copyright_file_locations=clear_copyright_file_locations,
+            clear_cautionary_licenses=clear_cautionary_licenses,
+            clear_recognized_licenses=clear_recognized_licenses,
+            clear_company_suffixes=clear_company_suffixes,
+            deep_scanning=deep_scanning,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    mirrors = None
+    override_strategy = None
+    input_path = use_mirrors
+    try:
+        if use_mirrors:
+            mirrors = JsonConfigParser.load_mirror_configs(use_mirrors)
+        input_path = override_spec
+        if override_spec:
+            # The legacy parser can print validation errors; keep reports off stdout.
+            with contextlib.redirect_stdout(sys.stderr):
+                override_rules = JsonConfigParser.load_override_configs(override_spec)
+            override_strategy = OverrideCollectionStrategy(override_rules)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        typer.echo(f"Error: {input_path}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
     with contextlib.ExitStack() as cleanup_stack:
         if cache_dir is None:
             temp_dir = cleanup_stack.enter_context(tempfile.TemporaryDirectory())
             cache_dir = temp_dir
-
-        # Load mirror configurations if provided
-        mirrors = None
-        if use_mirrors:
-            try:
-                mirrors = JsonConfigParser.load_mirror_configs(use_mirrors)
-            except (FileNotFoundError, json.JSONDecodeError, ValueError) as e:
-                logger.error(str(e))
-                sys.exit(1)
 
         if debug:
             debug_info = json.loads(debug)
@@ -751,8 +865,8 @@ def generate_sbom(
                     strategies.append(
                         ScanCodeToolkitMetadataCollectionStrategy(
                             source_code_manager,
-                            cli_config.default_config.preset_license_file_locations,
-                            cli_config.default_config.preset_copyright_file_locations,
+                            list(tool_config.preset_license_file_locations),
+                            list(tool_config.preset_copyright_file_locations),
                         )
                     )
 
@@ -803,8 +917,8 @@ def generate_sbom(
                     strategies.append(
                         ScanCodeToolkitMetadataCollectionStrategy(
                             source_code_manager,
-                            cli_config.default_config.preset_license_file_locations,
-                            cli_config.default_config.preset_copyright_file_locations,
+                            list(tool_config.preset_license_file_locations),
+                            list(tool_config.preset_copyright_file_locations),
                         )
                     )
 
@@ -846,8 +960,8 @@ def generate_sbom(
                     strategies.append(
                         ScanCodeToolkitMetadataCollectionStrategy(
                             source_code_manager,
-                            cli_config.default_config.preset_license_file_locations,
-                            cli_config.default_config.preset_copyright_file_locations,
+                            list(tool_config.preset_license_file_locations),
+                            list(tool_config.preset_copyright_file_locations),
                         )
                     )
 
@@ -876,6 +990,7 @@ def generate_sbom(
                         python_env_manager,
                         project_scope,
                         local_project_path=local_project_path,
+                        company_suffixes=list(tool_config.preset_company_suffixes),
                     )
                 )
 
@@ -888,8 +1003,8 @@ def generate_sbom(
                     strategies.append(
                         ScanCodeToolkitMetadataCollectionStrategy(
                             source_code_manager,
-                            cli_config.default_config.preset_license_file_locations,
-                            cli_config.default_config.preset_copyright_file_locations,
+                            list(tool_config.preset_license_file_locations),
+                            list(tool_config.preset_copyright_file_locations),
                         )
                     )
 
@@ -919,7 +1034,10 @@ def generate_sbom(
             if enabled_strategies["GitHubSbomMetadataCollectionStrategy"]:
                 strategies.append(
                     GitHubSbomMetadataCollectionStrategy(
-                        github_client, source_code_manager, project_scope
+                        github_client,
+                        source_code_manager,
+                        project_scope,
+                        company_suffixes=list(tool_config.preset_company_suffixes),
                     )
                 )
 
@@ -938,7 +1056,11 @@ def generate_sbom(
             if enabled_strategies["PythonPipMetadataCollectionStrategy"]:
                 strategies.append(
                     PypiMetadataCollectionStrategy(
-                        package, source_code_manager, python_env_manager, project_scope
+                        package,
+                        source_code_manager,
+                        python_env_manager,
+                        project_scope,
+                        company_suffixes=list(tool_config.preset_company_suffixes),
                     )
                 )
 
@@ -977,8 +1099,8 @@ def generate_sbom(
                     strategies.append(
                         ScanCodeToolkitMetadataCollectionStrategy(
                             source_code_manager,
-                            cli_config.default_config.preset_license_file_locations,
-                            cli_config.default_config.preset_copyright_file_locations,
+                            list(tool_config.preset_license_file_locations),
+                            list(tool_config.preset_copyright_file_locations),
                         )
                     )
 
@@ -988,15 +1110,6 @@ def generate_sbom(
                         github_client, source_code_manager
                     )
                 )
-
-        override_strategy = None
-        if override_spec:
-            try:
-                override_rules = JsonConfigParser.load_override_configs(override_spec)
-                override_strategy = OverrideCollectionStrategy(override_rules)
-            except (FileNotFoundError, json.JSONDecodeError, ValueError) as e:
-                logger.error(str(e))
-                sys.exit(1)
 
         # Three-phase collector (pre-find / find / enrich):
         #   pre_finders — run once on the root (strategies that already do full
@@ -1153,8 +1266,9 @@ def generate_sbom(
             )
 
         checker = LicenseChecker(
-            cli_config.default_config.preset_cautionary_licenses,
-            cli_config.default_config.recognized_licenses,
+            list(tool_config.preset_cautionary_licenses),
+            tool_config.recognized_licenses,
+            custom_recognized_license_policy=tool_config.custom_recognized_license_policy,
         )
         checker.check_cautionary_licenses(metadata)
         checker.check_spdx_ids(metadata)

@@ -29,8 +29,10 @@ class LicenseChecker:
         self,
         cautionary_licenses: list[str],
         recognized_licenses: frozenset[str],
+        custom_recognized_license_policy: bool = False,
     ) -> None:
-        self._cautionary_licenses = cautionary_licenses
+        self._cautionary_licenses = list(cautionary_licenses)
+        self._custom_recognized_license_policy = custom_recognized_license_policy
         self._recognized_licenses = recognized_licenses
 
     def check_cautionary_licenses(self, metadata_list: list[Metadata]) -> None:
@@ -46,18 +48,26 @@ class LicenseChecker:
                     logger.warning(msg)
 
     def check_spdx_ids(self, metadata_list: list[Metadata]) -> None:
-        """Warn about licenses that are not OSI-approved SPDX identifiers.
+        """Warn when an expression falls outside the recognized-license policy.
 
-        For each package, each license string is checked against the set of
-        OSI-approved SPDX identifiers. A warning is emitted for any value that
-        is not a valid SPDX expression composed entirely of OSI-approved
-        identifiers.
+        The built-in policy retains its OSI-approved diagnostic; explicit
+        policies describe configured membership without asserting OSI approval.
         """
         for metadata in metadata_list:
             if not metadata.license:
                 continue
             for license_text in metadata.license:
                 if not self._is_osi_approved_spdx_expression(license_text):
+                    if self._custom_recognized_license_policy:
+                        logger.warning(
+                            "Package %s has a license (%s) that is not a properly written SPDX "
+                            "expression composed entirely of identifiers allowed by the configured "
+                            "recognized-license policy. To address this, use 'generate-overrides' "
+                            "for interactive correction or 'clean-spdx-id' for AI-assisted cleanup.",
+                            metadata.name,
+                            license_text,
+                        )
+                        continue
                     logger.warning(
                         "Package %s has a license (%s) that is not a properly written SPDX "
                         "expression composed entirely of OSI-approved identifiers. Using a "
@@ -69,8 +79,7 @@ class LicenseChecker:
                     )
 
     def _is_osi_approved_spdx_expression(self, license_text: str) -> bool:
-        """Return True if license_text is a valid SPDX expression whose every
-        license identifier is OSI-approved."""
+        """Return whether every license in the expression is recognized."""
         try:
             parsed = _spdx_licensing.parse(license_text, validate=True)
         except ExpressionError:

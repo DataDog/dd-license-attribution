@@ -87,7 +87,6 @@ tests_dir = ["tests/unit/"]
 do_not_mutate = [
     "src/dd_license_attribution/cli/*",
     "src/dd_license_attribution/adaptors/*",
-    "src/dd_license_attribution/config/*",
 ]
 # Only mutate lines the unit suite actually executes. Mutants on lines no
 # test runs are structurally unkillable — the selected tests never reach

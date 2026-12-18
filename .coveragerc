@@ -1,7 +1,6 @@
 [report]
 omit =
     src/dd_license_attribution/cli/*
-    src/dd_license_attribution/config/*
     src/dd_license_attribution/adaptors/*
 exclude_lines =
     # Have to re-enable the standard pragma
@@ -21,6 +20,5 @@ exclude_lines =
 [run]
 omit =
     src/dd_license_attribution/cli/*
-    src/dd_license_attribution/config/*
     src/dd_license_attribution/adaptors/*
 

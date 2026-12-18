@@ -49,7 +49,7 @@ dd-license-attribution generate-sbom --ecosystem go --no-gh-auth github.com/stre
 dd-license-attribution generate-sbom --ecosystem rust --no-gh-auth serde@1.0 > LICENSE-3rdparty.csv
 ```
 
-For more advanced usage, see the sections below.
+For more advanced usage, see the sections below and the [configuration guide](docs/configuration.md) for explicit `--config` files, replacement/clear flags for all five tool defaults, and their interaction with metadata overrides and mirrors.
 
 > **Installing from source?** See the [CONTRIBUTING.md](./CONTRIBUTING.md) guidelines for development setup instructions.
 

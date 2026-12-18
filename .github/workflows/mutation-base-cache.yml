@@ -152,7 +152,7 @@ jobs:
           run_start="$(date +%s)"
           # paths_to_mutate = ["src/"] from pyproject.toml covers the full
           # mutable tree and honors the do_not_mutate excludes for
-          # cli/adaptors/config; no pyproject rewrite is needed here.
+          # cli/adaptors; no pyproject rewrite is needed here.
           # Four workers: measured head-to-head, three children landed
           # the runner load right at the core count (loadavg1 avg 3.9
           # vs 6.1) but did not reduce the timeout ratio (26.9% vs
@@ -174,7 +174,7 @@ jobs:
           # lists recorded by the PR workflow's own runs.
           : > mutmut-base-mutated.txt
           find src/dd_license_attribution -name '*.py' \
-            ! -path '*/cli/*' ! -path '*/adaptors/*' ! -path '*/config/*' \
+            ! -path '*/cli/*' ! -path '*/adaptors/*' \
             | while IFS= read -r p; do
                 if grep -Fq '__mutmut_' "mutants/${p}" 2>/dev/null; then
                   echo "${p}" >> mutmut-base-mutated.txt
