@@ -79,6 +79,7 @@ def _validate_entries(value: object, field: str, source: str) -> tuple[str, ...]
                 not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", entry)
                 or not isinstance(parsed, LicenseSymbol)
                 or parsed.is_exception
+                or parsed.key.lower().startswith("licenseref-")
             ):
                 raise ValueError(
                     f"{source}: {field} entry {entry!r} must be an individual supported SPDX license identifier"

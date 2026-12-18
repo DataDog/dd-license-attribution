@@ -49,7 +49,7 @@ filename and suffix strings are not trimmed. Lists preserve input order;
 recognized identifiers form a set. Recognized identifiers must be individual
 license IDs supported by the installed SPDX parser, including supported non-OSI
 licenses such as `BUSL-1.1`. Expressions (`MIT OR Apache-2.0`), exception-only
-identifiers, custom `LicenseRef-...` values, parentheses, and surrounding
+identifiers, `LicenseRef-...` values, parentheses, and surrounding
 whitespace are not accepted as settings identifiers. Supported casing and
 aliases are canonicalized to the parser's keys (for example `mit` becomes `MIT`
 and `GPL-2.0+` becomes `GPL-2.0-or-later`). Built-in defaults are not revalidated

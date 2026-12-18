@@ -233,6 +233,8 @@ def test_blank_cli_entries_identify_flag(
         "MIT WITH Classpath-exception-2.0",
         "Classpath-exception-2.0",
         "LicenseRef-test",
+        "LicenseRef-scancode-other-permissive",
+        "licenseref-scancode-other-permissive",
         "unknown-license",
         "(MIT)",
         " MIT ",
