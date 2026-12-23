@@ -7,6 +7,8 @@
 
 import json
 
+import pytest
+
 from dd_license_attribution.metadata_collector.metadata import Metadata
 from dd_license_attribution.metadata_collector.strategies.override_strategy import (
     OverrideCollectionStrategy,
@@ -174,6 +176,34 @@ def test_override_collection_strategy_add_appends_copy_not_rule_object() -> None
     )
     assert second_pass[1] == rule.replacement
     assert second_pass[1] is not replacement
+
+
+def test_override_collection_strategy_add_without_replacement_raises() -> None:
+    """An ADD rule without a replacement fails with an actionable error.
+
+    The error names the rule type and the expected shape, so a malformed
+    override spec is diagnosed at the point of use instead of silently
+    appending nothing.
+    """
+    rule = OverrideRule(
+        override_type=OverrideType.ADD,
+        target={OverrideTargetField.COMPONENT: "github.com/acme/repo"},
+        replacement=None,
+    )
+    strategy = OverrideCollectionStrategy([rule])
+    seed = Metadata(
+        name="github.com/acme/repo",
+        origin="https://github.com/acme/repo",
+        version=None,
+        local_src_path=None,
+        license=[],
+        copyright=[],
+    )
+
+    with pytest.raises(
+        ValueError, match="^Replacement for add should always be a dictionary.$"
+    ):
+        strategy.augment_metadata([seed])
 
 
 def test_override_collection_strategy_replaces_on_target_match() -> None:
