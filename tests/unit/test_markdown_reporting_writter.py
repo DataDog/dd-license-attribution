@@ -707,6 +707,14 @@ def test_markdown_reporting_writter_repository_document_recovers_recased_root() 
             "https://github.com/owner/repo",
             "v2.0.0",
         ),
+        # A full URL document is not a bare repository path; the fallback
+        # never fires for it.
+        (
+            "https://github.com/Owner/Repo",
+            "github.com/owner/repo",
+            "https://github.com/owner/repo",
+            None,
+        ),
     ],
 )
 def test_markdown_reporting_writter_repository_fallback_requires_full_identity(

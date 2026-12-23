@@ -158,9 +158,11 @@ def _find_root_row(
         # github.com/owner/repo document recovers the root from the unique row
         # whose component and origin both name the repository ignoring case.
         repository_name = package_name.lower()
+        repository_segments = repository_name.split("/")
         if (
-            repository_name.startswith("github.com/")
-            and repository_name.count("/") == 2
+            len(repository_segments) == 3
+            and repository_segments[0] == "github.com"
+            and all(repository_segments)
         ):
             matching_rows = [
                 row
