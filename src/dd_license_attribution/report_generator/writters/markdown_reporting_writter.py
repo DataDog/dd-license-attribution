@@ -177,6 +177,13 @@ def _package_name_matches(
         return False
     if ecosystem == "pypi":
         return _normalize_pypi_name(row_component) == _normalize_pypi_name(package_name)
+    if ecosystem == "go":
+        # GitHub reports Go module paths lowercased while go list keeps the
+        # canonical casing: try exact-case equality first, then case-insensitive.
+        return (
+            row_component == package_name
+            or row_component.lower() == package_name.lower()
+        )
     return row_component == package_name
 
 

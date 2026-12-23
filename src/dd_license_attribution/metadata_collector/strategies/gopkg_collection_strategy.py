@@ -92,6 +92,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 module_data_list = self._run_go_list_modules(
                     root, disable_workspace=disable_workspace
                 )
+                batch: list[dict[str, Any]] = []
                 for module_data in module_data_list:
                     if (
                         self.only_transitive_dependencies
@@ -111,8 +112,8 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                             current_module_dir=current_module_dir,
                         ):
                             continue
-
-                    self._upsert_metadata(metadata, module_data)
+                    batch.append(module_data)
+                self._merge_batch(metadata, batch)
 
         return [entry for entry in metadata if entry.name not in analyzed_modules]
 
@@ -131,6 +132,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             )
             return metadata
         selected_module_dir = real_path(module_dir)
+        batch: list[dict[str, Any]] = []
         for module_data in self._run_go_list_modules(
             module_dir, disable_workspace=True
         ):
@@ -143,7 +145,8 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 current_module_dir=selected_module_dir,
             ):
                 continue
-            self._upsert_metadata(metadata, module_data)
+            batch.append(module_data)
+        self._merge_batch(metadata, batch)
         return metadata
 
     def _matches_root_project(
@@ -167,8 +170,19 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         seed_names = {
             url.removeprefix("https://").removeprefix("http://") for url in seed_urls
         }
-        return any(
+        if any(
             meta.origin in seed_urls or meta.name in seed_names for meta in metadata
+        ):
+            return True
+        # Case-insensitive fallback, reached only when every case-sensitive
+        # tier above failed: GitHub SBOM entries carry lowercased Go module
+        # paths, so the analyzed module can still be identified by its name
+        # ignoring case. The Main-flag and directory gates above are
+        # unchanged and still decide which modules get this far, so a
+        # non-root module can never be pulled in by the fallback.
+        return any(
+            meta.name is not None and meta.name.lower() == module_path.lower()
+            for meta in metadata
         )
 
     def _augment_metadata_from_local_path(
@@ -216,33 +230,91 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         if not module_data_list:
             return metadata
 
-        for module_data in module_data_list:
-            module_path = module_data["Path"]
-
-            # Filter out the synthetic module (Main module)
-            if module_path == SYNTHETIC_MODULE_NAME:
-                continue
-
-            if self.only_root_project:
-                # Include the module if it is an exact match OR if the requested
-                # spec is a subpackage path within the module (e.g. the seed name
-                # "github.com/foo/bar/assert" maps to module "github.com/foo/bar").
-                # The prefix check must not cross major-version boundaries: for a
-                # seed like "github.com/org/lib/v2/foo", "github.com/org/lib" is
-                # a different module and must NOT match even though it is a prefix.
-                if not any(
-                    name == module_path
-                    or (
-                        name.startswith(module_path + "/")
-                        and not re.match(r"v\d+(/|$)", name[len(module_path) + 1 :])
-                    )
-                    for name in root_package_names
-                ):
-                    continue
-
-            self._upsert_metadata(metadata, module_data)
+        batch = [
+            module_data
+            for module_data in module_data_list
+            if module_data["Path"] != SYNTHETIC_MODULE_NAME
+        ]
+        if self.only_root_project:
+            batch = self._match_seed_modules(batch, root_package_names)
+        self._merge_batch(metadata, batch)
 
         return metadata
+
+    def _match_seed_modules(
+        self, modules: list[dict[str, Any]], seed_names: set[str]
+    ) -> list[dict[str, Any]]:
+        """Keep the modules that the requested go-package seeds resolve to.
+
+        The first tier is the case-sensitive match: a module matches a seed
+        on exact equality, or when the seed is a subpackage path within the
+        module (e.g. the seed "github.com/foo/bar/assert" maps to module
+        "github.com/foo/bar"). The prefix check must not cross major-version
+        boundaries: for a seed like "github.com/org/lib/v2/foo",
+        "github.com/org/lib" is a different module and must NOT match even
+        though it is a prefix.
+
+        A case-insensitive fallback then runs, but only for seeds that found
+        no module in the first tier: GitHub SBOM entries carry lowercased Go
+        module paths while go list reports the canonical casing. In the
+        fallback the longest matching module path wins any remaining
+        ambiguity, so the choice is deterministic.
+        """
+
+        def seed_matches_module(seed: str, module_path: str) -> bool:
+            return seed == module_path or (
+                seed.startswith(module_path + "/")
+                and not re.match(r"v\d+(/|$)", seed[len(module_path) + 1 :])
+            )
+
+        tier_one_modules = [
+            module_data
+            for module_data in modules
+            if any(
+                seed_matches_module(seed, module_data["Path"]) for seed in seed_names
+            )
+        ]
+        matched_seeds = {
+            seed
+            for seed in seed_names
+            if any(
+                seed_matches_module(seed, module_data["Path"])
+                for module_data in modules
+            )
+        }
+        selected_paths = {module_data["Path"] for module_data in tier_one_modules}
+        for seed in sorted(seed_names - matched_seeds):
+            candidate_paths = [
+                module_data["Path"]
+                for module_data in modules
+                if self._seed_matches_module_ignoring_case(seed, module_data["Path"])
+            ]
+            if not candidate_paths:
+                continue
+            longest_path_length = max(len(path) for path in candidate_paths)
+            selected_paths.update(
+                path for path in candidate_paths if len(path) == longest_path_length
+            )
+        return [
+            module_data
+            for module_data in modules
+            if module_data["Path"] in selected_paths
+        ]
+
+    @staticmethod
+    def _seed_matches_module_ignoring_case(seed: str, module_path: str) -> bool:
+        """Case-insensitive seed match with a case-sensitive version boundary.
+
+        The major-version boundary check runs on the original seed spelling:
+        a subpackage directory named "V2" is a directory, not a "/v2" module
+        major-version segment, and must not block the parent module from
+        matching the seed.
+        """
+        if seed.lower() == module_path.lower():
+            return True
+        if not seed.lower().startswith(module_path.lower() + "/"):
+            return False
+        return not re.match(r"v\d+(/|$)", seed[len(module_path) + 1 :])
 
     def _run_go_list_modules(
         self, project_path: str, disable_workspace: bool = False
@@ -273,9 +345,10 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             if "Module" not in package_data:
                 continue
             module = package_data["Module"]
-            module_path = module["Path"]
-            if module_path not in seen_modules:
-                seen_modules[module_path] = module
+            # Keep the last occurrence per path: the merge must base its
+            # version-conflict decision and the written version on the same
+            # occurrence of the module.
+            seen_modules[module["Path"]] = module
 
         return list(seen_modules.values())
 
@@ -307,38 +380,180 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             module_path = module_data["Path"]
             if module_path == SYNTHETIC_MODULE_NAME:
                 continue
-            if module_path not in seen_modules:
-                seen_modules[module_path] = module_data
+            # Keep the last occurrence per path: the merge must base its
+            # version-conflict decision and the written version on the same
+            # occurrence of the module.
+            seen_modules[module_path] = module_data
 
         return list(seen_modules.values())
 
-    def _upsert_metadata(
-        self, metadata: list[Metadata], module_data: dict[str, Any]
+    def _merge_batch(
+        self, metadata: list[Metadata], module_data_list: list[dict[str, Any]]
     ) -> None:
-        """Add or update a metadata entry from a go list module dict."""
-        module_path = module_data["Path"]
-        version = module_data.get("Version")
+        """Merge one go list batch into the metadata list.
 
-        module_metadata = Metadata(
+        GitHub's dependency graph reports Go module paths lowercased while
+        go list reports the canonical casing, so the same module can reach
+        this point under two spellings. Cross-source casing collisions merge
+        into the canonical go list row with attribution preserved unless
+        both versions are known and different; two distinct go list modules
+        that differ only in case never merge with each other, and no
+        decision depends on the order the modules appear in the batch.
+        """
+        # Collapse the batch by exact Path: the last occurrence wins for
+        # Version and Dir so the conflict decision and the written version
+        # come from the same occurrence.
+        collapsed: dict[str, dict[str, Any]] = {}
+        for module_data in module_data_list:
+            collapsed[module_data["Path"]] = module_data
+
+        # Index the existing entries once per batch. The exact index keeps
+        # the first entry per name, as the previous per-module scan did.
+        # Entries whose exact name is reserved by a batch module stay out
+        # of the lowercase index, so a case-variant module cannot take over
+        # an entry that belongs to an exact match.
+        exact_index: dict[str, Metadata] = {}
+        lowercase_index: dict[str, list[Metadata]] = {}
+        for entry in metadata:
+            if entry.name is None:
+                continue
+            exact_index.setdefault(entry.name, entry)
+            if entry.name in collapsed:
+                continue
+            lowercase_index.setdefault(entry.name.lower(), []).append(entry)
+
+        # Resolve every module against the pre-batch indexes before any
+        # metadata is mutated, so the outcome cannot depend on module order.
+        rename_plans: dict[int, tuple[Metadata, list[str]]] = {}
+        for module_path in collapsed:
+            if module_path in exact_index:
+                continue
+            candidates = lowercase_index.get(module_path.lower(), [])
+            if len(candidates) != 1:
+                continue
+            entry = candidates[0]
+            plan = rename_plans.get(id(entry))
+            if plan is None:
+                rename_plans[id(entry)] = (entry, [module_path])
+            else:
+                plan[1].append(module_path)
+
+        rename_by_path: dict[str, Metadata] = {}
+        for entry, competing_paths in rename_plans.values():
+            winner = self._resolve_casing_competition(entry, competing_paths, collapsed)
+            if winner is not None:
+                rename_by_path[winner] = entry
+
+        for module_path, module_data in collapsed.items():
+            exact_entry = exact_index.get(module_path)
+            if exact_entry is not None:
+                # Exact match: update in place, attribution untouched.
+                exact_entry.origin = self._translate_github_path(module_path)
+                exact_entry.local_src_path = module_data.get("Dir") or None
+                if module_data.get("Version") is not None:
+                    exact_entry.version = module_data.get("Version")
+                continue
+            if module_path in rename_by_path:
+                self._rename_merge_entry(rename_by_path[module_path], module_data)
+                continue
+            candidates = lowercase_index.get(module_path.lower(), [])
+            if len(candidates) > 1:
+                logger.warning(
+                    "Go module %s matches %d existing entries that differ only "
+                    "in case (%s); keeping a separate canonical row for the module",
+                    module_path,
+                    len(candidates),
+                    ", ".join(sorted(candidate.name or "" for candidate in candidates)),
+                )
+            metadata.append(self._new_module_entry(module_data))
+
+    def _resolve_casing_competition(
+        self,
+        entry: Metadata,
+        competing_paths: list[str],
+        collapsed: dict[str, dict[str, Any]],
+    ) -> str | None:
+        """Return the one module allowed to consume a case-colliding entry.
+
+        When several distinct go list modules share the lowercase form of
+        one entry, the module whose version equals the entry's version wins;
+        if that does not resolve uniquely, no module consumes the entry, so
+        discovery order can never decide which module claims the entry.
+        """
+        if len(competing_paths) == 1:
+            return competing_paths[0]
+        version_equal_paths = [
+            path
+            for path in competing_paths
+            if (version := collapsed[path].get("Version"))
+            and entry.version
+            and version == entry.version
+        ]
+        if len(version_equal_paths) == 1:
+            return version_equal_paths[0]
+        competing_modules = ", ".join(
+            "%s (version %s)" % (path, collapsed[path].get("Version"))
+            for path in sorted(competing_paths)
+        )
+        logger.warning(
+            "Go modules %s all match existing entry %s (version %s) ignoring "
+            "case, and no unique version match resolves the collision; no "
+            "module consumed the entry and each module keeps its own row",
+            competing_modules,
+            entry.name,
+            entry.version,
+        )
+        return None
+
+    def _rename_merge_entry(self, entry: Metadata, module_data: dict[str, Any]) -> None:
+        """Rename an entry to the canonical go list module path.
+
+        Attribution (license and copyright) is cleared only when both the
+        existing and incoming versions are non-empty and different: an
+        absent or empty version means unknown, not conflicting, so curated
+        replacement entries (whose version defaults to empty) never lose
+        attribution — but a row that now claims another version must not
+        keep a license pinned to the old one.
+        """
+        module_path = module_data["Path"]
+        previous_name = entry.name
+        previous_version = entry.version
+        incoming_version = module_data.get("Version")
+        entry.name = module_path
+        entry.origin = self._translate_github_path(module_path)
+        entry.local_src_path = module_data.get("Dir") or None
+        if (
+            incoming_version
+            and previous_version
+            and incoming_version != previous_version
+        ):
+            logger.warning(
+                "Go module %s (version %s) and existing entry %s (version %s) "
+                "differ only in case but claim different versions; renamed "
+                "the entry to the canonical module path and cleared its "
+                "license and copyright attribution",
+                module_path,
+                incoming_version,
+                previous_name,
+                previous_version,
+            )
+            entry.license = []
+            entry.copyright = []
+        entry.version = (
+            incoming_version if incoming_version is not None else previous_version
+        )
+
+    def _new_module_entry(self, module_data: dict[str, Any]) -> Metadata:
+        """Build a fresh metadata entry from a go list module dict."""
+        module_path = module_data["Path"]
+        return Metadata(
             name=module_path,
             origin=self._translate_github_path(module_path),
             local_src_path=module_data.get("Dir") or None,
             license=[],
-            version=version,
+            version=module_data.get("Version"),
             copyright=[],
         )
-
-        for i, meta in enumerate(metadata):
-            if meta.name == module_metadata.name:
-                metadata[i].origin = module_metadata.origin
-                metadata[i].local_src_path = module_metadata.local_src_path
-                metadata[i].version = (
-                    module_metadata.version
-                    if module_metadata.version is not None
-                    else metadata[i].version
-                )
-                return
-        metadata.append(module_metadata)
 
     def _translate_github_path(self, path: str) -> str:
         if not path.startswith("github.com"):

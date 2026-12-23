@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Go modules enriched by both the GitHub SBOM strategy and `go list` no longer produce duplicate rows: GitHub's dependency graph lowercases Go module paths while `go list` reports the canonical casing, and the two spellings now merge into a single canonical row with license and copyright attribution preserved. The merge is order-independent: when several `go list` modules compete for one lowercase row, only a module whose version equals the row's version can consume it, and an unresolved competition keeps a separate row per module. When a merged row's existing and incoming versions are both known and different, the license and copyright attribution is cleared — a row that now claims another version must not keep a license pinned to the old one — and a warning names both module names and both versions; an absent or empty version is treated as unknown and never triggers the wipe. Root-only scans match the analyzed Go module through a case-insensitive fallback when the case-sensitive tiers do not identify it, and Markdown reports resolve a Go root row case-insensitively. Note for `.ddla-overrides` users: Go `component` targets should use canonical `go list` casing; the existing post-run unused-target warning surfaces stale targets.
+
 ### Added
 - Explicit `--config PATH` versioned JSON settings and repeatable replacement/clear flags for ScanCode license/copyright filenames, cautionary license prefixes, recognized SPDX identifiers, and company suffixes. Settings resolve per field as CLI > file > defaults, without automatic discovery or cross-run state changes, for `generate-sbom` and its CSV alias. Configuration, mirror, and metadata-override files are validated before package resolution or collection. See the [configuration guide](docs/configuration.md) for formats, validation, deep-scanning conflicts, and replacement risks.
 

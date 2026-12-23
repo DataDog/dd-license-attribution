@@ -419,3 +419,82 @@ def test_markdown_reporting_writter_preserves_unsplit_document_names() -> None:
     assert malformed_markdown.startswith("# License Compliance Report: root@\n")
     assert "| Package | `root@` |" in malformed_markdown
     assert "| Version |  |" in malformed_markdown
+
+
+def test_markdown_reporting_writter_resolves_go_root_row_ignoring_case() -> None:
+    metadata = [
+        Metadata(
+            name="github.com/datadog/lib",
+            version="v1.2.3",
+            origin="https://github.com/DataDog/lib",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["DataDog, Inc."],
+        ),
+        Metadata(
+            name="github.com/spf13/cobra",
+            version="v1.8.0",
+            origin="https://github.com/spf13/cobra",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Cobra authors"],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/DataDog/lib",
+        ecosystem="go",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: github.com/datadog/lib\n")
+    assert "| Package | `github.com/datadog/lib` |" in markdown
+    assert "| Version | v1.2.3 |" in markdown
+    assert "| Dependencies | 1 |" in markdown
+    assert "| License | ['MIT'] |" in markdown
+    # The case-differing root row is consumed as the document root instead of
+    # being reported as its own dependency.
+    assert "| github.com/datadog/lib |" not in markdown
+    assert (
+        "| github.com/spf13/cobra | https://github.com/spf13/cobra | "
+        "['Apache-2.0'] | ['Cobra authors'] |"
+    ) in markdown
+
+
+def test_markdown_reporting_writter_rust_root_selection_stays_case_sensitive() -> None:
+    metadata = [
+        Metadata(
+            name="foo",
+            version="1.0.0",
+            origin="https://github.com/org/foo",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["foo authors"],
+        ),
+        Metadata(
+            name="Foo",
+            version="1.0.1",
+            origin="https://github.com/org/Foo",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["Foo authors"],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="Foo@1.0.1",
+        ecosystem="rust",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: Foo\n")
+    assert "| Version | 1.0.1 |" in markdown
+    assert "| Dependencies | 1 |" in markdown
+    assert "| License | ['MIT'] |" in markdown
+    # Rust root selection keeps requiring exact-case equality, so the
+    # lowercase foo row stays a dependency instead of hijacking the root.
+    assert (
+        "| foo | https://github.com/org/foo | ['Apache-2.0'] | ['foo authors'] |"
+    ) in markdown
