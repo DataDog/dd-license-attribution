@@ -152,6 +152,26 @@ def _find_root_row(
             package_version is None or row.version == package_version
         ):
             return row
+    if ecosystem is None:
+        # Repository URL scans pass no ecosystem. The Go collection can list
+        # the root under the go.mod casing rather than the URL casing, so a
+        # github.com/owner/repo document recovers the root from the unique row
+        # whose component and origin both name the repository ignoring case.
+        repository_name = package_name.lower()
+        if (
+            repository_name.startswith("github.com/")
+            and repository_name.count("/") == 2
+        ):
+            matching_rows = [
+                row
+                for row in rows
+                if row.component is not None
+                and row.component.lower() == repository_name
+                and (row.origin or "").lower() == f"https://{repository_name}"
+                and (package_version is None or row.version == package_version)
+            ]
+            if len(matching_rows) == 1:
+                return matching_rows[0]
     if ecosystem == "go":
         # GitHub reports Go module paths lowercased while go list keeps the
         # canonical casing. Fall back to case-insensitive equality only after

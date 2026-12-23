@@ -7,6 +7,8 @@
 
 from datetime import datetime
 
+import pytest
+
 from dd_license_attribution.metadata_collector.metadata import Metadata
 from dd_license_attribution.report_generator.writters.markdown_reporting_writter import (
     MarkdownReportingWritter,
@@ -616,3 +618,175 @@ def test_markdown_reporting_writter_rust_root_selection_stays_case_sensitive() -
     assert (
         "| foo | https://github.com/org/foo | ['Apache-2.0'] | ['foo authors'] |"
     ) in markdown
+
+
+def _repository_root_rows(
+    root_name: str, root_origin: str, root_version: str | None
+) -> list[Metadata]:
+    return [
+        Metadata(
+            name=root_name,
+            version=root_version,
+            origin=root_origin,
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Owner Inc."],
+        ),
+        Metadata(
+            name="github.com/spf13/cobra",
+            version="v1.8.0",
+            origin="https://github.com/spf13/cobra",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Cobra authors"],
+        ),
+    ]
+
+
+def test_markdown_reporting_writter_repository_document_recovers_recased_root() -> None:
+    """A repository URL scan keeps root attribution under go.mod casing.
+
+    Repository scans pass no ecosystem; the root row carries the go.mod
+    spelling while the document carries the URL spelling, and the component
+    and origin both identify the requested repository ignoring case.
+    """
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/Owner/Repo",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(
+        _repository_root_rows(
+            "github.com/owner/repo", "https://github.com/owner/repo", None
+        )
+    )
+
+    assert markdown.startswith("# License Compliance Report: github.com/owner/repo\n")
+    assert "| Package | `github.com/owner/repo` |" in markdown
+    assert "| License | ['Apache-2.0'] |" in markdown
+    assert "| Copyright | ['Owner Inc.'] |" in markdown
+    assert "| Dependencies | 1 |" in markdown
+    assert "| github.com/owner/repo |" not in markdown
+
+
+@pytest.mark.parametrize(
+    ("document_name", "root_name", "root_origin", "root_version"),
+    [
+        # Not shaped like github.com/owner/repo.
+        (
+            "github.com/Owner/Repo/sub",
+            "github.com/owner/repo/sub",
+            "https://github.com/owner/repo/sub",
+            None,
+        ),
+        (
+            "example.com/Owner/Repo",
+            "example.com/owner/repo",
+            "https://example.com/owner/repo",
+            None,
+        ),
+        # The origin does not identify the requested repository.
+        (
+            "github.com/Owner/Repo",
+            "github.com/owner/repo",
+            "https://github.com/other/repo",
+            None,
+        ),
+        ("github.com/Owner/Repo", "github.com/owner/repo", None, None),
+        # The component does not identify the requested repository.
+        (
+            "github.com/Owner/Repo",
+            "github.com/owner/repo2",
+            "https://github.com/owner/repo",
+            None,
+        ),
+        # The document version does not match the row version.
+        (
+            "github.com/Owner/Repo@v1.0.0",
+            "github.com/owner/repo",
+            "https://github.com/owner/repo",
+            "v2.0.0",
+        ),
+    ],
+)
+def test_markdown_reporting_writter_repository_fallback_requires_full_identity(
+    document_name: str,
+    root_name: str,
+    root_origin: str | None,
+    root_version: str | None,
+) -> None:
+    """The repository fallback recovers nothing unless every gate holds."""
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name=document_name,
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+    rows = _repository_root_rows(root_name, "", root_version)
+    rows[0].origin = root_origin
+
+    markdown = markdown_report_writter.write(rows)
+
+    assert "| License | [] |" in markdown
+    assert "| Dependencies | 2 |" in markdown
+
+
+def test_markdown_reporting_writter_repository_fallback_matches_versioned_document() -> (
+    None
+):
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/Owner/Repo@v2.0.0",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(
+        _repository_root_rows(
+            "github.com/owner/repo", "https://github.com/owner/repo", "v2.0.0"
+        )
+    )
+
+    assert "| Version | v2.0.0 |" in markdown
+    assert "| License | ['Apache-2.0'] |" in markdown
+    assert "| Dependencies | 1 |" in markdown
+
+
+def test_markdown_reporting_writter_repository_fallback_skips_ambiguous_rows() -> None:
+    """Two rows identifying the repository ignoring case recover no root."""
+    rows = _repository_root_rows(
+        "github.com/owner/repo", "https://github.com/owner/repo", None
+    )
+    rows.append(
+        Metadata(
+            name="github.com/OWNER/repo",
+            version=None,
+            origin="https://github.com/OWNER/repo",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["Variant Corp"],
+        )
+    )
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/Owner/Repo",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(rows)
+
+    assert "| License | [] |" in markdown
+    assert "| Dependencies | 3 |" in markdown
+
+
+def test_markdown_reporting_writter_repository_fallback_needs_no_ecosystem() -> None:
+    """Documents with an ecosystem never use the repository fallback."""
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/Owner/Repo",
+        ecosystem="npm",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(
+        _repository_root_rows(
+            "github.com/owner/repo", "https://github.com/owner/repo", None
+        )
+    )
+
+    assert "| License | [] |" in markdown
+    assert "| Dependencies | 2 |" in markdown
