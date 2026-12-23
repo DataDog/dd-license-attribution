@@ -23,8 +23,7 @@ from dd_license_attribution.artifact_management.source_code_manager import (
 
 def _github_client_with_default_branch(status: int, default_branch: str) -> Any:
     github_client_mock = MagicMock()
-    repo_mock = MagicMock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         status,
         (
             {
@@ -35,9 +34,6 @@ def _github_client_with_default_branch(status: int, default_branch: str) -> Any:
             if status == 200
             else None
         ),
-    )
-    github_client_mock.repos.__getitem__.return_value.__getitem__.return_value = (
-        repo_mock
     )
     return github_client_mock
 

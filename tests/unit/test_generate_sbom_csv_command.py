@@ -85,7 +85,7 @@ def test_github_auth_env() -> None:
         (["--no-scancode-strategy"], "ScanCodeToolkitMetadataCollectionStrategy"),
     ],
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -116,7 +116,7 @@ def test_skip_strategies_options(
     assert strategy_name not in strategy_classes
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -161,7 +161,7 @@ def test_skip_all_strategies(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
 @patch("dd_license_attribution.cli.generate_sbom_command.walk_directory")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -212,7 +212,7 @@ def test_default_repository_rust_project_preflight_failure_exits_before_collecti
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
 @patch("dd_license_attribution.cli.generate_sbom_command.walk_directory")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -271,7 +271,7 @@ def test_default_repository_without_cargo_skips_rust_tool_preflight(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
 @patch("dd_license_attribution.cli.generate_sbom_command.walk_directory")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -340,7 +340,7 @@ def test_missing_package() -> None:
 
 @patch("dd_license_attribution.config.json_config_parser.decode_json")
 @patch("dd_license_attribution.config.json_config_parser.open_file")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -379,7 +379,7 @@ def test_use_mirrors_invalid_json(
 
 @patch("dd_license_attribution.config.json_config_parser.decode_json")
 @patch("dd_license_attribution.config.json_config_parser.open_file")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -433,7 +433,7 @@ def test_use_mirrors_valid_config(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.NpmPackageResolver")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_npm_builds_correct_strategy_pipeline(
@@ -498,7 +498,7 @@ def test_ecosystem_invalid_value_rejected() -> None:
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.NpmPackageResolver")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_npm_resolver_failure_exits(
@@ -526,7 +526,7 @@ def test_ecosystem_npm_resolver_failure_exits(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.NpmPackageResolver")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_npm_passes_local_project_path_to_strategy(
@@ -561,7 +561,7 @@ def test_ecosystem_npm_passes_local_project_path_to_strategy(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_python_builds_correct_strategy_pipeline(
@@ -609,7 +609,7 @@ def test_ecosystem_python_builds_correct_strategy_pipeline(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_pypi_alias_builds_same_pipeline(
@@ -650,7 +650,7 @@ def test_ecosystem_pypi_alias_builds_same_pipeline(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_python_resolver_failure_exits(
@@ -680,7 +680,7 @@ def test_ecosystem_python_resolver_failure_exits(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_python_passes_local_project_path_to_strategy(
@@ -717,7 +717,7 @@ def test_ecosystem_python_passes_local_project_path_to_strategy(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.GoPackageResolver")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_go_builds_correct_strategy_pipeline(
@@ -765,7 +765,7 @@ def test_ecosystem_go_builds_correct_strategy_pipeline(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.GoPackageResolver")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_go_resolver_failure_exits(
@@ -793,7 +793,7 @@ def test_ecosystem_go_resolver_failure_exits(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.GoPackageResolver")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_go_passes_local_project_path_to_strategy(
@@ -835,7 +835,7 @@ def test_ecosystem_go_passes_local_project_path_to_strategy(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_builds_correct_strategy_pipeline(
@@ -888,7 +888,7 @@ def test_ecosystem_rust_builds_correct_strategy_pipeline(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_resolver_failure_exits(
@@ -923,7 +923,7 @@ def test_ecosystem_rust_resolver_failure_exits(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_passes_local_project_path_to_strategy(
@@ -970,7 +970,7 @@ def test_ecosystem_rust_passes_local_project_path_to_strategy(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_binary_fallback_passes_source_path_to_strategy(
@@ -1028,7 +1028,7 @@ def test_ecosystem_rust_binary_fallback_passes_source_path_to_strategy(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_no_rust_strategy_skips_tool_preflight(
@@ -1071,7 +1071,7 @@ def test_ecosystem_rust_no_rust_strategy_skips_tool_preflight(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_missing_tool_error_exits_cleanly(
@@ -1112,7 +1112,7 @@ def test_ecosystem_rust_missing_tool_error_exits_cleanly(
 @patch(
     "dd_license_attribution.cli.generate_sbom_command.ensure_rust_license_tool_installed"
 )
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
 def test_ecosystem_rust_preflight_failure_exits_before_resolver(

@@ -286,10 +286,9 @@ tests/
 | Library | Purpose |
 |---------|---------|
 | typer | CLI framework |
-| agithub | GitHub API client |
 | scancode-toolkit | License/copyright detection from source files |
 | giturlparse | Git URL parsing |
-| requests | HTTP client |
+| requests | HTTP client and GitHub API client |
 | semver | Semantic version parsing |
 | openai | OpenAI API (for clean-spdx-id command) |
 | anthropic | Anthropic API (for clean-spdx-id command) |

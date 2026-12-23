@@ -96,7 +96,7 @@ def legacy_documents(mirrors: object, overrides: object) -> Iterator[MagicMock]:
 @contextlib.contextmanager
 def cli_dependencies(ecosystem: str | None) -> Iterator[dict[str, MagicMock]]:
     names = [
-        "GitHub",
+        "GitHubClient",
         "SourceCodeManager",
         "PythonEnvManager",
         "ThreePhaseMetadataCollector",
@@ -126,9 +126,9 @@ def cli_dependencies(ecosystem: str | None) -> Iterator[dict[str, MagicMock]]:
             )
         ]
         yield mocks
-        mocks["GitHub"].assert_called_once_with()
+        mocks["GitHubClient"].assert_called_once_with()
         mocks["SourceCodeManager"].assert_called_once_with(
-            "/cache", mocks["GitHub"].return_value, 86400, ANY
+            "/cache", mocks["GitHubClient"].return_value, 86400, ANY
         )
         mocks["ThreePhaseMetadataCollector"].assert_called_once_with(
             pre_finders=ANY, finders=ANY, enrichers=ANY, override_strategy=ANY
@@ -301,7 +301,7 @@ def test_invalid_flags_fail_before_any_collection_or_resolution(
     flags: list[str], command: str
 ) -> None:
     names = [
-        "GitHub",
+        "GitHubClient",
         "SourceCodeManager",
         "PythonEnvManager",
         "ThreePhaseMetadataCollector",
@@ -342,7 +342,7 @@ def test_all_input_files_are_preloaded_before_side_effects(
     file_kind: str, data: object
 ) -> None:
     names = [
-        "GitHub",
+        "GitHubClient",
         "SourceCodeManager",
         "PythonEnvManager",
         "ThreePhaseMetadataCollector",
@@ -498,7 +498,7 @@ def test_three_files_with_real_collector_check_overridden_metadata(
         }
     ]
     with (
-        patch(f"{MODULE}.GitHub") as github,
+        patch(f"{MODULE}.GitHubClient") as github,
         patch(f"{MODULE}.SourceCodeManager") as source,
         patch(f"{MODULE}.PythonEnvManager") as environment,
         patch(

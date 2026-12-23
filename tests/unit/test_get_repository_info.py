@@ -30,8 +30,7 @@ def test_get_repository_info_caches_results(
 
     # Mock GitHub API client
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         200,
         {
             "html_url": "https://github.com/DataDog/dd-license-attribution",
@@ -40,11 +39,6 @@ def test_get_repository_info_caches_results(
             "owner": {"login": "DataDog"},
         },
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -64,7 +58,9 @@ def test_get_repository_info_caches_results(
     assert result1["license"]["spdx_id"] == "Apache-2.0"
 
     # Verify GitHub API was only called once (caching works)
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
 
@@ -82,51 +78,21 @@ def test_get_repository_info_handles_301_redirects(
 
     # Mock GitHub API client
     github_client_mock = Mock()
-
-    # After following redirect, return 200
-    final_repo_mock = Mock()
-    final_repo_mock.get.return_value = (
-        200,
-        {
-            "html_url": "https://github.com/DataDog/dd-license-attribution",
-            "url": "https://api.github.com/repos/DataDog/dd-license-attribution",
-            "license": {"spdx_id": "Apache-2.0"},
-            "owner": {"login": "DataDog"},
-        },
-    )
-
-    # First call returns 301 redirect
-    first_repo_mock = Mock()
-    first_repo_mock.get.return_value = (
-        301,
-        {"url": "https://api.github.com/repos/DataDog/dd-license-attribution"},
-    )
-
-    # Setup mock chain for initial call
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=first_repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
-
-    # Setup mock for following the redirect path repos/DataDog/dd-license-attribution
-    # After splitting the path, we'll access client["repos"]["DataDog"]["dd-license-attribution"]
-    def mock_getitem(key: str) -> Mock:
-        if key == "repos":
-            datadog_mock = Mock()
-            datadog_mock.__getitem__ = Mock(
-                side_effect=lambda k: (
-                    final_repo_mock if k == "dd-license-attribution" else Mock()
-                )
-            )
-            redirect_repos_mock = Mock()
-            redirect_repos_mock.__getitem__ = Mock(
-                side_effect=lambda k: datadog_mock if k == "DataDog" else Mock()
-            )
-            return redirect_repos_mock
-        return Mock()
-
-    github_client_mock.__getitem__ = Mock(side_effect=mock_getitem)
+    github_client_mock.get.side_effect = [
+        (
+            301,
+            {"url": "https://api.github.com/repos/DataDog/dd-license-attribution"},
+        ),
+        (
+            200,
+            {
+                "html_url": "https://github.com/DataDog/dd-license-attribution",
+                "url": "https://api.github.com/repos/DataDog/dd-license-attribution",
+                "license": {"spdx_id": "Apache-2.0"},
+                "owner": {"login": "DataDog"},
+            },
+        ),
+    ]
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -144,8 +110,12 @@ def test_get_repository_info_handles_301_redirects(
     assert result2 == result
 
     # Verify API calls happened only once (caching works after redirect)
-    first_repo_mock.get.assert_called_once_with()
-    final_repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_has_calls(
+        [
+            call("repos/DataDog/ospo-tools"),
+            call("repos/DataDog/dd-license-attribution"),
+        ]
+    )
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
 
@@ -163,13 +133,7 @@ def test_get_repository_info_caches_error_responses(
 
     # Mock GitHub API client to return 404
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (404, None)
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
+    github_client_mock.get.return_value = (404, None)
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -187,7 +151,7 @@ def test_get_repository_info_caches_error_responses(
     assert result2 is None
 
     # Verify GitHub API was only called once (error is cached)
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with("repos/NonExistent/NonExistentRepo")
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
 
@@ -214,8 +178,7 @@ def test_get_canonical_urls_then_get_repository_info_reuses_cache(
 
     # Mock GitHub API client
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         200,
         {
             "html_url": "https://github.com/DataDog/dd-license-attribution",
@@ -224,11 +187,6 @@ def test_get_canonical_urls_then_get_repository_info_reuses_cache(
             "owner": {"login": "DataDog"},
         },
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -247,7 +205,9 @@ def test_get_canonical_urls_then_get_repository_info_reuses_cache(
     assert result["license"]["spdx_id"] == "Apache-2.0"
 
     # Verify GitHub API was only called once total
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     git_url_parse_mock.assert_called_once_with(
         "https://github.com/DataDog/dd-license-attribution"
     )
@@ -277,8 +237,7 @@ def test_get_repository_info_then_get_canonical_urls_reuses_cache(
 
     # Mock GitHub API client
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         200,
         {
             "html_url": "https://github.com/DataDog/dd-license-attribution",
@@ -287,11 +246,6 @@ def test_get_repository_info_then_get_canonical_urls_reuses_cache(
             "owner": {"login": "DataDog"},
         },
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -310,7 +264,9 @@ def test_get_repository_info_then_get_canonical_urls_reuses_cache(
     assert canonical_url == "https://github.com/DataDog/dd-license-attribution"
 
     # Verify GitHub API was only called once total
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     git_url_parse_mock.assert_called_once_with(
         "https://github.com/DataDog/dd-license-attribution"
     )
@@ -333,8 +289,7 @@ def test_get_repository_info_retries_rate_limit_403_and_succeeds(
 
     # Mock GitHub API client: two rate limit 403 responses, then a 200
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (403, {"message": "API rate limit exceeded for 1.2.3.4."}),
         (403, {"message": "API rate limit exceeded for 1.2.3.4."}),
         (
@@ -347,11 +302,6 @@ def test_get_repository_info_retries_rate_limit_403_and_succeeds(
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -365,7 +315,8 @@ def test_get_repository_info_retries_rate_limit_403_and_succeeds(
     assert result["html_url"] == "https://github.com/DataDog/dd-license-attribution"
 
     # Verify 3 API attempts and backoff delays of 2 then 4 seconds
-    assert repo_mock.get.mock_calls == [call(), call(), call()]
+    expected_calls = [call("repos/DataDog/dd-license-attribution")] * 3
+    assert github_client_mock.get.mock_calls == expected_calls
     assert sleep_mock.mock_calls == [call(2.0), call(4.0)]
 
     # Verify the successful result is cached (no further API calls)
@@ -374,7 +325,7 @@ def test_get_repository_info_retries_rate_limit_403_and_succeeds(
     )
     assert status2 == 200
     assert result2 == result
-    assert repo_mock.get.mock_calls == [call(), call(), call()]
+    assert github_client_mock.get.mock_calls == expected_calls
     sleep_mock.assert_has_calls([call(2.0), call(4.0)])
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -395,16 +346,10 @@ def test_get_repository_info_exhausts_retries_on_persistent_rate_limit(
 
     # Mock GitHub API client to always return a rate limit 403
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         403,
         {"message": "You have exceeded a secondary rate limit"},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -415,7 +360,10 @@ def test_get_repository_info_exhausts_retries_on_persistent_rate_limit(
     assert status1 == 403
     assert result1 is not None
     assert "rate limit" in result1["message"].lower()
-    assert repo_mock.get.mock_calls == [call(), call(), call()]
+    assert (
+        github_client_mock.get.mock_calls
+        == [call("repos/DataDog/dd-license-attribution")] * 3
+    )
     assert sleep_mock.mock_calls == [call(2.0), call(4.0)]
 
     # Second call: the rate limit 403 is not cached, so the API is retried again
@@ -424,14 +372,10 @@ def test_get_repository_info_exhausts_retries_on_persistent_rate_limit(
     )
     assert status2 == 403
     assert result2 == result1
-    assert repo_mock.get.mock_calls == [
-        call(),
-        call(),
-        call(),
-        call(),
-        call(),
-        call(),
-    ]
+    assert (
+        github_client_mock.get.mock_calls
+        == [call("repos/DataDog/dd-license-attribution")] * 6
+    )
     assert sleep_mock.mock_calls == [
         call(2.0),
         call(4.0),
@@ -458,16 +402,10 @@ def test_get_repository_info_does_not_retry_permanent_403(
     # Mock GitHub API client to return a permanent 403 (access denied, not a
     # rate limit)
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         403,
         {"message": "Resource not accessible by integration"},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -478,7 +416,9 @@ def test_get_repository_info_does_not_retry_permanent_403(
     assert status1 == 403
     assert result1 is not None
     assert result1["message"] == "Resource not accessible by integration"
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     sleep_mock.assert_not_called()
 
     # Second call: the permanent 403 is cached, no further API calls
@@ -487,7 +427,9 @@ def test_get_repository_info_does_not_retry_permanent_403(
     )
     assert status2 == 403
     assert result2 == result1
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     sleep_mock.assert_not_called()
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -506,19 +448,17 @@ def test_get_repository_info_retries_when_redirect_target_is_rate_limited(
     path_exists_mock.return_value = True
     list_dir_mock.return_value = []
 
-    # Redirect target returns a rate limit 403
-    final_repo_mock = Mock()
-    final_repo_mock.get.return_value = (
-        403,
-        {"message": "API rate limit exceeded for 1.2.3.4."},
-    )
-
-    # Initial endpoint: first call returns a 301 redirect, retry returns 200
-    first_repo_mock = Mock()
-    first_repo_mock.get.side_effect = [
+    # First attempt: repos/DataDog/ospo-tools returns 301, redirect target returns 403.
+    # Retry: repos/DataDog/ospo-tools returns 200 directly.
+    github_client_mock = Mock()
+    github_client_mock.get.side_effect = [
         (
             301,
             {"url": "https://api.github.com/repos/DataDog/dd-license-attribution"},
+        ),
+        (
+            403,
+            {"message": "API rate limit exceeded for 1.2.3.4."},
         ),
         (
             200,
@@ -531,32 +471,6 @@ def test_get_repository_info_retries_when_redirect_target_is_rate_limited(
         ),
     ]
 
-    github_client_mock = Mock()
-
-    def mock_getitem(key: str) -> Mock:
-        if key == "repos":
-            datadog_mock = Mock()
-            datadog_mock.__getitem__ = Mock(
-                side_effect=lambda k: (
-                    final_repo_mock if k == "dd-license-attribution" else Mock()
-                )
-            )
-            redirect_repos_mock = Mock()
-            redirect_repos_mock.__getitem__ = Mock(
-                side_effect=lambda k: datadog_mock if k == "DataDog" else Mock()
-            )
-            return redirect_repos_mock
-        return Mock()
-
-    github_client_mock.__getitem__ = Mock(side_effect=mock_getitem)
-
-    # Setup mock chain for initial call repos/DataDog/ospo-tools
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=first_repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
-
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
     # First attempt follows the redirect and hits a 403, retry succeeds on the
@@ -566,16 +480,19 @@ def test_get_repository_info_retries_when_redirect_target_is_rate_limited(
     assert status == 200
     assert result is not None
     assert result["html_url"] == "https://github.com/DataDog/dd-license-attribution"
-    assert first_repo_mock.get.mock_calls == [call(), call()]
-    final_repo_mock.get.assert_called_once_with()
+    expected_calls = [
+        call("repos/DataDog/ospo-tools"),
+        call("repos/DataDog/dd-license-attribution"),
+        call("repos/DataDog/ospo-tools"),
+    ]
+    assert github_client_mock.get.mock_calls == expected_calls
     sleep_mock.assert_called_once_with(2.0)
 
     # Verify the result is cached (no further API calls)
     status2, result2 = source_code_manager.get_repository_info("DataDog", "ospo-tools")
     assert status2 == 200
     assert result2 == result
-    assert first_repo_mock.get.mock_calls == [call(), call()]
-    final_repo_mock.get.assert_called_once_with()
+    assert github_client_mock.get.mock_calls == expected_calls
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
 
@@ -604,16 +521,10 @@ def test_get_canonical_urls_does_not_cache_rate_limit_fallback(
 
     # Mock GitHub API client to always return a rate limit 403
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         403,
         {"message": "API rate limit exceeded for 1.2.3.4."},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
     request_url = "https://github.com/DataDog/dd-license-attribution"
@@ -622,21 +533,20 @@ def test_get_canonical_urls_does_not_cache_rate_limit_fallback(
     canonical_url, api_url = source_code_manager.get_canonical_urls(request_url)
     assert canonical_url == request_url
     assert api_url is None
-    assert repo_mock.get.mock_calls == [call(), call(), call()]
+    assert (
+        github_client_mock.get.mock_calls
+        == [call("repos/DataDog/dd-license-attribution")] * 3
+    )
     assert sleep_mock.mock_calls == [call(2.0), call(4.0)]
 
     # Second call: the rate limit fallback is not cached, so the API is retried
     canonical_url2, api_url2 = source_code_manager.get_canonical_urls(request_url)
     assert canonical_url2 == request_url
     assert api_url2 is None
-    assert repo_mock.get.mock_calls == [
-        call(),
-        call(),
-        call(),
-        call(),
-        call(),
-        call(),
-    ]
+    assert (
+        github_client_mock.get.mock_calls
+        == [call("repos/DataDog/dd-license-attribution")] * 6
+    )
     assert sleep_mock.mock_calls == [
         call(2.0),
         call(4.0),
@@ -671,16 +581,10 @@ def test_get_canonical_urls_caches_permanent_failure_fallback(
 
     # Mock GitHub API client to return a permanent error
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         404,
         {"message": "Not Found"},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
     request_url = "https://github.com/DataDog/dd-license-attribution"
@@ -689,13 +593,17 @@ def test_get_canonical_urls_caches_permanent_failure_fallback(
     canonical_url, api_url = source_code_manager.get_canonical_urls(request_url)
     assert canonical_url == request_url
     assert api_url is None
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
 
     # Second call: served from the cache, no further API calls
     canonical_url2, api_url2 = source_code_manager.get_canonical_urls(request_url)
     assert canonical_url2 == request_url
     assert api_url2 is None
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     git_url_parse_mock.assert_called_once_with(request_url)
     assert source_code_manager._canonical_urls_cache[request_url] == (
         request_url,
@@ -728,16 +636,10 @@ def test_get_canonical_urls_caches_permanent_403_fallback(
     # Mock GitHub API client to return a permanent 403 (access denied, not a
     # rate limit)
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         403,
         {"message": "Resource not accessible by integration"},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
     request_url = "https://github.com/DataDog/dd-license-attribution"
@@ -746,13 +648,17 @@ def test_get_canonical_urls_caches_permanent_403_fallback(
     canonical_url, api_url = source_code_manager.get_canonical_urls(request_url)
     assert canonical_url == request_url
     assert api_url is None
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
 
     # Second call: served from the cache, no further API calls
     canonical_url2, api_url2 = source_code_manager.get_canonical_urls(request_url)
     assert canonical_url2 == request_url
     assert api_url2 is None
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     git_url_parse_mock.assert_called_once_with(request_url)
     assert source_code_manager._canonical_urls_cache[request_url] == (
         request_url,
@@ -777,8 +683,7 @@ def test_get_repository_info_retries_429_responses(
 
     # Mock GitHub API client: a 429 response, then a 200
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (429, {"message": "You have exceeded a secondary rate limit"}),
         (
             200,
@@ -790,11 +695,6 @@ def test_get_repository_info_retries_429_responses(
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -806,7 +706,8 @@ def test_get_repository_info_retries_429_responses(
     assert status == 200
     assert result is not None
     assert result["html_url"] == "https://github.com/DataDog/dd-license-attribution"
-    repo_mock.get.assert_has_calls([call(), call()])
+    expected_calls = [call("repos/DataDog/dd-license-attribution")] * 2
+    github_client_mock.get.assert_has_calls(expected_calls)
     sleep_mock.assert_called_once_with(2.0)
 
     # Verify the successful result is cached (no further API calls)
@@ -815,7 +716,7 @@ def test_get_repository_info_retries_429_responses(
     )
     assert status2 == 200
     assert result2 == result
-    repo_mock.get.assert_has_calls([call(), call()])
+    assert github_client_mock.get.mock_calls == expected_calls
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
 
@@ -835,16 +736,10 @@ def test_get_repository_info_exhausts_retries_on_persistent_429(
 
     # Mock GitHub API client to always return 429
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         429,
         {"message": "You have exceeded a secondary rate limit"},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -854,7 +749,9 @@ def test_get_repository_info_exhausts_retries_on_persistent_429(
     )
     assert status1 == 429
     assert result1 is not None
-    repo_mock.get.assert_has_calls([call(), call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 3
+    )
     sleep_mock.assert_has_calls([call(2.0), call(4.0)])
 
     # Second call: the 429 is not cached, so the API is retried again
@@ -863,7 +760,9 @@ def test_get_repository_info_exhausts_retries_on_persistent_429(
     )
     assert status2 == 429
     assert result2 == result1
-    repo_mock.get.assert_has_calls([call(), call(), call(), call(), call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 6
+    )
     sleep_mock.assert_has_calls([call(2.0), call(4.0), call(2.0), call(4.0)])
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -893,8 +792,7 @@ def test_get_repository_info_confirms_rate_limit_from_headers_over_message(
         ("X-RateLimit-Remaining", "0"),
         ("Retry-After", "5"),
     ]
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (403, {"message": "Forbidden"}),
         (
             200,
@@ -906,11 +804,6 @@ def test_get_repository_info_confirms_rate_limit_from_headers_over_message(
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -923,7 +816,9 @@ def test_get_repository_info_confirms_rate_limit_from_headers_over_message(
     assert result["html_url"] == "https://github.com/DataDog/dd-license-attribution"
     # One initial attempt plus one retry, waiting the server-advised
     # Retry-After (5s) plus the buffer (1s)
-    repo_mock.get.assert_has_calls([call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 2
+    )
     sleep_mock.assert_called_once_with(6.0)
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -951,8 +846,7 @@ def test_get_repository_info_retries_secondary_rate_limit_with_positive_primary_
         ("X-RateLimit-Remaining", "4899"),
         ("X-RateLimit-Reset", "1699999999"),
     ]
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (403, {"message": "You have exceeded a secondary rate limit"}),
         (
             200,
@@ -964,11 +858,6 @@ def test_get_repository_info_retries_secondary_rate_limit_with_positive_primary_
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -978,7 +867,9 @@ def test_get_repository_info_retries_secondary_rate_limit_with_positive_primary_
 
     assert status == 200
     assert result is not None
-    repo_mock.get.assert_has_calls([call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 2
+    )
     # No Retry-After or X-RateLimit-Reset advice: exponential backoff
     sleep_mock.assert_called_once_with(2.0)
     path_exists_mock.assert_called_once_with("cache_dir")
@@ -1003,8 +894,7 @@ def test_get_repository_info_retry_after_header_wins_over_positive_quota(
         ("X-RateLimit-Remaining", "4899"),
         ("Retry-After", "5"),
     ]
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (403, {"message": "You have exceeded a secondary rate limit"}),
         (
             200,
@@ -1016,11 +906,6 @@ def test_get_repository_info_retry_after_header_wins_over_positive_quota(
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -1030,7 +915,9 @@ def test_get_repository_info_retry_after_header_wins_over_positive_quota(
 
     assert status == 200
     assert result is not None
-    repo_mock.get.assert_has_calls([call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 2
+    )
     # The Retry-After advice (5s + 1s buffer) is honored
     sleep_mock.assert_called_once_with(6.0)
     path_exists_mock.assert_called_once_with("cache_dir")
@@ -1059,8 +946,7 @@ def test_get_repository_info_waits_until_rate_limit_reset_epoch(
         ("X-RateLimit-Remaining", "0"),
         ("X-RateLimit-Reset", "1030"),
     ]
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (403, {"message": "API rate limit exceeded for 1.2.3.4."}),
         (
             200,
@@ -1072,11 +958,6 @@ def test_get_repository_info_waits_until_rate_limit_reset_epoch(
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -1086,7 +967,9 @@ def test_get_repository_info_waits_until_rate_limit_reset_epoch(
 
     assert status == 200
     assert result is not None
-    repo_mock.get.assert_has_calls([call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 2
+    )
     # Wait until the reset epoch (1030) minus now (1000), plus the buffer (1s)
     sleep_mock.assert_called_once_with(31.0)
     path_exists_mock.assert_called_once_with("cache_dir")
@@ -1109,16 +992,10 @@ def test_get_repository_info_does_not_retry_when_advised_wait_exceeds_cap(
     # A 429 whose Retry-After (600s) exceeds the retry cap: no retry, no sleep
     github_client_mock = Mock()
     github_client_mock.getheaders.return_value = [("Retry-After", "600")]
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         429,
         {"message": "You have exceeded a secondary rate limit"},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -1129,7 +1006,9 @@ def test_get_repository_info_does_not_retry_when_advised_wait_exceeds_cap(
     )
     assert status1 == 429
     assert result1 is not None
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
     sleep_mock.assert_not_called()
 
     # Second call: the rate limit result is not cached, so the API is retried
@@ -1138,7 +1017,9 @@ def test_get_repository_info_does_not_retry_when_advised_wait_exceeds_cap(
     )
     assert status2 == 429
     assert result2 == result1
-    repo_mock.get.assert_has_calls([call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 2
+    )
     sleep_mock.assert_not_called()
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -1159,13 +1040,7 @@ def test_get_repository_info_retries_5xx_server_errors(
 
     # Mock GitHub API client to always return 500 (transient server error)
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (500, {"message": "Internal Server Error"})
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
+    github_client_mock.get.return_value = (500, {"message": "Internal Server Error"})
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -1174,7 +1049,9 @@ def test_get_repository_info_retries_5xx_server_errors(
         "DataDog", "dd-license-attribution"
     )
     assert status1 == 500
-    repo_mock.get.assert_has_calls([call(), call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 3
+    )
     sleep_mock.assert_has_calls([call(2.0), call(4.0)])
 
     # Second call: the transient 500 is not cached, so the API is retried again
@@ -1183,7 +1060,9 @@ def test_get_repository_info_retries_5xx_server_errors(
     )
     assert status2 == 500
     assert result2 == result1
-    repo_mock.get.assert_has_calls([call(), call(), call(), call(), call(), call()])
+    github_client_mock.get.assert_has_calls(
+        [call("repos/DataDog/dd-license-attribution")] * 6
+    )
     sleep_mock.assert_has_calls([call(2.0), call(4.0), call(2.0), call(4.0)])
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -1201,26 +1080,18 @@ def test_get_repository_info_logs_cached_failures_at_info(
     path_exists_mock.return_value = True
     list_dir_mock.return_value = []
 
-    def make_github_client_mock(
-        status: int, result: dict[str, object] | None
-    ) -> tuple[Mock, Mock]:
+    def make_github_client_mock(status: int, result: dict[str, object] | None) -> Mock:
         github_client_mock = Mock()
-        repo_mock = Mock()
-        repo_mock.get.return_value = (status, result)
-        owner_mock = Mock()
-        owner_mock.__getitem__ = Mock(return_value=repo_mock)
-        repos_mock = Mock()
-        repos_mock.__getitem__ = Mock(return_value=owner_mock)
-        github_client_mock.repos = repos_mock
-        return github_client_mock, repo_mock
+        github_client_mock.get.return_value = (status, result)
+        return github_client_mock
 
     # Permanent 403 (permission failure, not a rate limit): cached, INFO log.
-    failure_client, failure_repo_mock = make_github_client_mock(
+    failure_client = make_github_client_mock(
         403, {"message": "Resource not accessible"}
     )
     permanent_403_manager = SourceCodeManager("cache_dir", failure_client, 86400)
     # Success: cached, stays at DEBUG.
-    success_client, success_repo_mock = make_github_client_mock(
+    success_client = make_github_client_mock(
         200,
         {
             "html_url": "https://github.com/DataDog/dd-license-attribution",
@@ -1253,12 +1124,12 @@ def test_get_repository_info_logs_cached_failures_at_info(
 
     # Mock verification: exactly one API fetch per repository, no retry,
     # and the cached results are reused on a second lookup.
-    failure_repo_mock.get.assert_called_once_with()
-    success_repo_mock.get.assert_called_once_with()
+    failure_client.get.assert_called_once_with("repos/DataDog/private-repo")
+    success_client.get.assert_called_once_with("repos/DataDog/dd-license-attribution")
     permanent_403_manager.get_repository_info("DataDog", "private-repo")
     success_manager.get_repository_info("DataDog", "dd-license-attribution")
-    failure_repo_mock.get.assert_called_once_with()
-    success_repo_mock.get.assert_called_once_with()
+    failure_client.get.assert_called_once_with("repos/DataDog/private-repo")
+    success_client.get.assert_called_once_with("repos/DataDog/dd-license-attribution")
     assert path_exists_mock.call_count == 2
     path_exists_mock.assert_has_calls([call("cache_dir"), call("cache_dir")])
     assert list_dir_mock.call_count == 2
@@ -1284,8 +1155,7 @@ def test_get_repository_info_retries_403_abuse_detection_and_succeeds(
     # getheaders is what proves the response carried no Retry-After / rate
     # limit headers: the classification must come from the message alone.
     github_client_mock.getheaders.return_value = None
-    repo_mock = Mock()
-    repo_mock.get.side_effect = [
+    github_client_mock.get.side_effect = [
         (
             403,
             {
@@ -1303,11 +1173,6 @@ def test_get_repository_info_retries_403_abuse_detection_and_succeeds(
             },
         ),
     ]
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -1320,7 +1185,8 @@ def test_get_repository_info_retries_403_abuse_detection_and_succeeds(
     assert status == 200
     assert result is not None
     assert result["html_url"] == "https://github.com/DataDog/dd-license-attribution"
-    assert repo_mock.get.mock_calls == [call(), call()]
+    expected_calls = [call("repos/DataDog/dd-license-attribution")] * 2
+    assert github_client_mock.get.mock_calls == expected_calls
     # getheaders was consulted (returning None: no Retry-After / rate limit
     # headers on the abuse-detection 403), so the transient classification
     # must have come from the message phrasing alone.
@@ -1334,6 +1200,6 @@ def test_get_repository_info_retries_403_abuse_detection_and_succeeds(
     )
     assert status2 == 200
     assert result2 == result
-    assert repo_mock.get.mock_calls == [call(), call()]
+    assert github_client_mock.get.mock_calls == expected_calls
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")

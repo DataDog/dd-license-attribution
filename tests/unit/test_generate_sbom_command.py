@@ -28,7 +28,7 @@ _SKIP_DEPENDENCY_STRATEGIES = [
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -62,7 +62,7 @@ def test_experimental_strategy_uses_three_phase_collector(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -100,7 +100,7 @@ def test_experimental_github_repo_puts_github_sbom_in_pre_finders_not_finders(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -129,7 +129,7 @@ def test_without_experimental_strategy_still_uses_three_phase_collector(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -167,7 +167,7 @@ def test_experimental_strategy_no_scancode_excludes_it_from_enrichers(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -212,7 +212,7 @@ def test_experimental_ecosystem_python_puts_pypi_in_finders(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.GoPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -257,7 +257,7 @@ def test_experimental_ecosystem_go_puts_gopkg_in_finders(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.NpmPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -302,7 +302,7 @@ def test_experimental_ecosystem_npm_puts_npm_in_finders(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -352,7 +352,7 @@ def test_root_help_hides_deprecated_generate_sbom_csv_alias() -> None:
     assert "generate-sbom-csv" not in result.stdout
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.SPDXReportingWritter")
@@ -402,7 +402,7 @@ def test_generate_sbom_defaults_to_csv(
     mock_spdx_reporting_writter.assert_not_called()
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.SPDXReportingWritter")
@@ -460,7 +460,7 @@ def test_generate_sbom_supports_spdx_format(
     mock_csv_reporting_writter.assert_not_called()
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -508,7 +508,7 @@ def test_generate_sbom_supports_markdown_format_stdout(
     )
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PypiPackageResolver")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
@@ -584,7 +584,7 @@ def test_generate_sbom_rejects_multiple_formats_without_output_dir() -> None:
     assert "Multiple --format values require --output-dir." in result.stderr
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -634,7 +634,7 @@ def test_generate_sbom_deduplicates_repeated_stdout_format(
 
 @patch("dd_license_attribution.cli.generate_sbom_command.write_file")
 @patch("dd_license_attribution.cli.generate_sbom_command.create_dirs")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
@@ -734,7 +734,7 @@ def test_generate_sbom_missing_package_with_option_shows_usage_error() -> None:
     assert "Traceback" not in result.stderr
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.SPDXReportingWritter")
@@ -820,7 +820,7 @@ def _metadata(name: str) -> Metadata:
     ],
 )
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -875,7 +875,7 @@ def test_only_transitive_dependencies_drops_the_analyzed_repository(
 
 
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -951,7 +951,7 @@ def test_go_single_module_is_rejected_with_ecosystem() -> None:
     ],
 )
 @patch("dd_license_attribution.cli.generate_sbom_command.ThreePhaseMetadataCollector")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1033,7 +1033,7 @@ def _subdirectory_metadata() -> list[Metadata]:
     ]
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1075,7 +1075,7 @@ def test_generate_sbom_only_transitive_drops_subdirectory_seed(
     )
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1112,7 +1112,7 @@ def test_generate_sbom_keeps_subdirectory_seed_when_root_is_in_scope(
     mock_csv_reporting_writter.return_value.write.assert_called_once_with(metadata)
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1166,7 +1166,7 @@ def test_generate_sbom_exits_with_error_when_repository_path_unresolved(
     mock_csv_reporting_writter.return_value.write.assert_not_called()
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1219,7 +1219,7 @@ def test_generate_sbom_succeeds_when_checkout_succeeded_without_row_local_path(
 
 @patch("dd_license_attribution.config.json_config_parser.open_file")
 @patch("dd_license_attribution.config.json_config_parser.decode_json")
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1314,7 +1314,7 @@ def test_generate_sbom_metadata_only_replace_override_does_not_mask_failed_depen
     mock_decoder.assert_has_calls([call("overrides document")] * 2)
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1364,7 +1364,7 @@ def test_generate_sbom_validates_scoped_url_when_no_collector_attempted_lookup(
     mock_csv_reporting_writter.return_value.write.assert_not_called()
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")
@@ -1418,7 +1418,7 @@ def test_generate_sbom_verifies_provisional_sha_via_get_code_when_no_checkout_ra
     mock_csv_reporting_writter.return_value.write.assert_not_called()
 
 
-@patch("dd_license_attribution.cli.generate_sbom_command.GitHub")
+@patch("dd_license_attribution.cli.generate_sbom_command.GitHubClient")
 @patch("dd_license_attribution.cli.generate_sbom_command.SourceCodeManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.PythonEnvManager")
 @patch("dd_license_attribution.cli.generate_sbom_command.CSVReportingWritter")

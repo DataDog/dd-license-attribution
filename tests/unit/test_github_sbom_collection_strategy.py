@@ -20,6 +20,7 @@ from dd_license_attribution.metadata_collector.strategies.github_sbom_collection
     GitHubSbomMetadataCollectionStrategy,
     ProjectScope,
 )
+from dd_license_attribution.utils.github_client import GitHubClient
 
 STRATEGY_MODULE = "dd_license_attribution.metadata_collector.strategies.github_sbom_collection_strategy"
 SOURCE_CODE_MANAGER_MODULE = (
@@ -47,10 +48,10 @@ class GitUrlParseMock:
 
 
 class EndpointMock:
-    """One agithub endpoint whose .get() pops configured responses.
+    """One mocked GitHub API endpoint whose .get() pops configured responses.
 
     Each call records the response's headers on the client, mirroring how
-    agithub exposes the headers of the most recent request through
+    GitHubClient exposes the headers of the most recent request through
     getheaders() (which is idempotent, so the retry helper and the strategy
     can both read them). The last configured response repeats forever, so a
     single-entry list models a persistent status.
@@ -59,7 +60,7 @@ class EndpointMock:
     def __init__(
         self,
         client: "AsyncSbomGitHubClientMock",
-        responses: list[tuple[int, object]],
+        responses: list[tuple[int, Any]],
         headers: list[dict[str, str] | None] | None = None,
     ) -> None:
         assert responses, "EndpointMock requires at least one response"
@@ -70,7 +71,7 @@ class EndpointMock:
 
     def set_responses(
         self,
-        responses: list[tuple[int, object]],
+        responses: list[tuple[int, Any]],
         headers: list[dict[str, str] | None] | None = None,
     ) -> None:
         """Reconfigure the response sequence (used after make_client)."""
@@ -78,7 +79,7 @@ class EndpointMock:
         self._responses = responses
         self._headers = headers if headers is not None else []
 
-    def get(self) -> tuple[int, object]:
+    def get(self) -> tuple[int, dict[str, Any] | None]:
         index = min(self.calls, len(self._responses) - 1)
         status, body = self._responses[index]
         self.calls += 1
@@ -88,17 +89,23 @@ class EndpointMock:
         return (status, body)
 
 
-class AsyncSbomGitHubClientMock:
-    """agithub-style client mock for the asynchronous SBOM flow.
+class AsyncSbomGitHubClientMock(GitHubClient):
+    """GitHubClient mock for the asynchronous SBOM flow.
 
-    Exposes repos[owner][repo]["dependency-graph"]["sbom"]["generate-report"]
-    and repos[...]["sbom"]["fetch-report"][report_id] as EndpointMocks, plus
-    an idempotent getheaders() returning the latest response's headers.
+    Routes get(path) for generate-report and fetch-report/{report_id} to
+    EndpointMocks, plus an idempotent getheaders() returning the latest
+    response's headers.
     """
 
     def __init__(self) -> None:
-        self.repos: dict[str, Any] = {}
+        self._endpoints: dict[str, EndpointMock] = {}
         self._latest_headers: dict[str, str] | None = None
+
+    def register(self, path: str, endpoint: EndpointMock) -> None:
+        self._endpoints[path] = endpoint
+
+    def get(self, path: str) -> tuple[int, dict[str, Any] | None]:
+        return self._endpoints[path].get()
 
     def set_latest_headers(self, headers: dict[str, str] | None) -> None:
         self._latest_headers = headers
@@ -108,8 +115,8 @@ class AsyncSbomGitHubClientMock:
 
 
 def make_client(
-    generate_responses: list[tuple[int, object]],
-    fetch_responses: list[tuple[int, object]],
+    generate_responses: list[tuple[int, Any]],
+    fetch_responses: list[tuple[int, Any]],
     fetch_headers: list[dict[str, str] | None] | None = None,
     generate_headers: list[dict[str, str] | None] | None = None,
     sbom_url: str = SBOM_URL,
@@ -119,18 +126,14 @@ def make_client(
     generate = EndpointMock(client, generate_responses, generate_headers)
     fetch = EndpointMock(client, fetch_responses, fetch_headers)
     report_id = sbom_url.rsplit("/", 1)[-1]
-    client.repos = {
-        "test_owner": {
-            "test_repo": {
-                "dependency-graph": {
-                    "sbom": {
-                        "generate-report": generate,
-                        "fetch-report": {report_id: fetch},
-                    }
-                }
-            }
-        }
-    }
+    client.register(
+        "repos/test_owner/test_repo/dependency-graph/sbom/generate-report",
+        generate,
+    )
+    client.register(
+        f"repos/test_owner/test_repo/dependency-graph/sbom/fetch-report/{report_id}",
+        fetch,
+    )
     return client, generate, fetch
 
 

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Added
 - Explicit `--config PATH` versioned JSON settings and repeatable replacement/clear flags for ScanCode license/copyright filenames, cautionary license prefixes, recognized SPDX identifiers, and company suffixes. Settings resolve per field as CLI > file > defaults, without automatic discovery or cross-run state changes, for `generate-sbom` and its CSV alias. Configuration, mirror, and metadata-override files are validated before package resolution or collection. See the [configuration guide](docs/configuration.md) for formats, validation, deep-scanning conflicts, and replacement risks.
 
+### Changed
+- Replaced `agithub` with a `requests.Session`-backed `GitHubClient` for GitHub API calls, honoring standard proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`) and applying a default 30-second request timeout while preserving redirect, rate-limit, and response-header handling.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added

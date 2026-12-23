@@ -9,12 +9,12 @@ from unittest.mock import call
 
 import pytest
 import pytest_mock
-from agithub.GitHub import GitHub
 
 from dd_license_attribution.metadata_collector.metadata import Metadata
 from dd_license_attribution.metadata_collector.strategies.github_repository_collection_strategy import (
     GitHubRepositoryMetadataCollectionStrategy,
 )
+from dd_license_attribution.utils.github_client import GitHubClient
 
 
 class GitUrlParseMock:
@@ -31,7 +31,7 @@ class GitUrlParseMock:
 def test_github_repository_collection_strategy_returns_same_metadata_if_not_a_github_repo(
     mocker: pytest_mock.MockFixture,
 ) -> None:
-    github_client_mock = mocker.Mock(spec_set=GitHub)
+    github_client_mock = mocker.Mock(spec_set=GitHubClient)
     source_code_manager_mock = mocker.Mock()
     source_code_manager_mock.get_canonical_urls.return_value = (
         "not_a_github_purl",
@@ -65,10 +65,9 @@ def test_github_repository_collection_strategy_returns_same_metadata_if_not_a_gi
     github_parse_mock.assert_not_called()
 
 
-class GitHubClientMock:
-    def __init__(self, repo_info: str) -> None:
-        # this needs to be accessed: self.repos[owner][repo].sbom and return sbom_input
-        self.repos = {"test_owner": {"test_repo": repo_info}}
+class GitHubClientMock(GitHubClient):
+    def __init__(self, repo_info: object) -> None:
+        self.repo_info = repo_info
 
 
 def test_github_repository_collection_strategy_raise_exception_if_error_calling_github_repo_api(
@@ -511,7 +510,7 @@ def test_github_repository_collection_strategy_uses_source_code_manager_not_dire
 ) -> None:
     """Test that GitHubRepositoryMetadataCollectionStrategy uses source_code_manager.get_repository_info instead of direct GitHub API calls."""
     # Mock GitHub client (should not be called directly)
-    github_client_mock = mocker.Mock(spec_set=GitHub)
+    github_client_mock = mocker.Mock(spec_set=GitHubClient)
 
     # Mock source_code_manager
     source_code_manager_mock = mocker.Mock()
@@ -574,7 +573,7 @@ def test_github_repository_collection_strategy_uses_source_code_manager_not_dire
 def test_github_repository_collection_strategy_skips_package_without_origin(
     mocker: pytest_mock.MockFixture,
 ) -> None:
-    github_client_mock = mocker.Mock(spec_set=GitHub)
+    github_client_mock = mocker.Mock(spec_set=GitHubClient)
     source_code_manager_mock = mocker.Mock()
 
     strategy = GitHubRepositoryMetadataCollectionStrategy(
@@ -601,7 +600,7 @@ def test_github_repository_collection_strategy_skips_package_without_origin(
 def test_github_repository_collection_strategy_skips_invalid_parsed_url(
     mocker: pytest_mock.MockFixture,
 ) -> None:
-    github_client_mock = mocker.Mock(spec_set=GitHub)
+    github_client_mock = mocker.Mock(spec_set=GitHubClient)
     source_code_manager_mock = mocker.Mock()
     source_code_manager_mock.get_canonical_urls.return_value = (
         "https://bitbucket.org/org/repo",

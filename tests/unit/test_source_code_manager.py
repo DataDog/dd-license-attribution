@@ -81,23 +81,17 @@ class GitUrlParseMock:
 
 def create_github_client_mock() -> Any:
     github_client_mock = Mock()
-    repo_mock = Mock()
     html_url: str = "https://github.com/test_owner/test_repo"
     api_url: str = "https://api.github.com/repos/test_owner/test_repo"
     status: int = 200
 
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         status,
         {
             "html_url": html_url,
             "url": api_url,
         },
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
     return github_client_mock
 
 
@@ -1917,15 +1911,6 @@ def test_get_canonical_urls_with_redirected_repository(
         "documentation_url": "https://docs.github.com/rest",
     }
 
-    # Set up the mock for repos["DataDog"]["ospo-tools"].get()
-    owner_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (301, redirect_response)
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
-
     # Second API call (following redirect) returns 200 with repository data
     # Response based on actual API call following the redirect
     final_response = {
@@ -1936,18 +1921,14 @@ def test_get_canonical_urls_with_redirected_repository(
         "name": "dd-license-attribution",
     }
 
-    # Mock the endpoint navigation for the redirect (repositories/848318405)
-    repo_id_mock = Mock()
-    repo_id_mock.get.return_value = (200, final_response)
+    def get_side_effect(path: str) -> tuple[int, dict[str, Any] | None]:
+        if path == "repos/DataDog/ospo-tools":
+            return (301, redirect_response)
+        if path == "repositories/848318405":
+            return (200, final_response)
+        return (404, None)
 
-    def getitem_side_effect(key):  # type: ignore[no-untyped-def]
-        if key == "repositories":
-            repositories_mock = Mock()
-            repositories_mock.__getitem__ = Mock(return_value=repo_id_mock)
-            return repositories_mock
-        return Mock()
-
-    github_client_mock.__getitem__ = Mock(side_effect=getitem_side_effect)
+    github_client_mock.get.side_effect = get_side_effect
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -1986,14 +1967,7 @@ def test_get_canonical_urls_with_non_redirected_repository(
         "url": "https://api.github.com/repos/DataDog/dd-license-attribution",
     }
 
-    # Set up the mock for repos["DataDog"]["dd-license-attribution"].get()
-    owner_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (200, response)
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
+    github_client_mock.get.return_value = (200, response)
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2054,14 +2028,7 @@ def test_get_canonical_urls_with_api_error(
     github_client_mock = Mock()
 
     # API call returns 404 (not found)
-    # Set up the mock for repos["DataDog"]["nonexistent-repo"].get()
-    owner_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (404, {"message": "Not Found"})
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
+    github_client_mock.get.return_value = (404, {"message": "Not Found"})
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2108,19 +2075,13 @@ def test_get_canonical_urls_caches_results(
 
     # Mock GitHub API client - following existing test pattern
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         200,
         {
             "html_url": "https://github.com/DataDog/dd-license-attribution",
             "url": "https://api.github.com/repos/DataDog/dd-license-attribution",
         },
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2142,7 +2103,9 @@ def test_get_canonical_urls_caches_results(
     )
 
     # Verify GitHub API was only called once (caching works)
-    assert repo_mock.get.call_count == 1
+    github_client_mock.get.assert_called_once_with(
+        "repos/DataDog/dd-license-attribution"
+    )
 
     # Verify giturlparse was only called once (caching works)
     assert git_url_parse_mock.call_count == 1
@@ -2186,21 +2149,16 @@ def test_get_canonical_urls_caches_different_urls_separately(
     github_client_mock = Mock()
     get_call_count = {"repo1": 0, "repo2": 0}
 
-    # Create two separate repo mocks
-    repo1_mock = Mock()
-    repo2_mock = Mock()
-
-    def repo1_get():  # type: ignore[no-untyped-def]
-        get_call_count["repo1"] += 1
-        return (
-            200,
-            {
-                "html_url": "https://github.com/owner/repo1",
-                "url": "https://api.github.com/repos/owner/repo1",
-            },
-        )
-
-    def repo2_get():  # type: ignore[no-untyped-def]
+    def get_side_effect(path: str) -> tuple[int, dict[str, Any]]:
+        if path == "repos/owner/repo1":
+            get_call_count["repo1"] += 1
+            return (
+                200,
+                {
+                    "html_url": "https://github.com/owner/repo1",
+                    "url": "https://api.github.com/repos/owner/repo1",
+                },
+            )
         get_call_count["repo2"] += 1
         return (
             200,
@@ -2210,23 +2168,7 @@ def test_get_canonical_urls_caches_different_urls_separately(
             },
         )
 
-    repo1_mock.get = repo1_get
-    repo2_mock.get = repo2_get
-
-    # Setup owner mock to return different repos
-    owner_mock = Mock()
-
-    def owner_getitem(repo_name):  # type: ignore[no-untyped-def]
-        if repo_name == "repo1":
-            return repo1_mock
-        else:
-            return repo2_mock
-
-    owner_mock.__getitem__ = Mock(side_effect=owner_getitem)
-
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
+    github_client_mock.get.side_effect = get_side_effect
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2591,13 +2533,7 @@ def test_get_code_returns_none_when_api_url_is_none(
 
     # Mock GitHub client to return an error
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (status, {"message": "API error"})
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
+    github_client_mock.get.return_value = (status, {"message": "API error"})
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2607,7 +2543,7 @@ def test_get_code_returns_none_when_api_url_is_none(
     # Should return None because api_url is None (GitHub API returned an error)
     assert code_ref is None
     assert git_url_parse_mock.call_count == 2
-    repo_mock.get.assert_called_once_with()
+    github_client_mock.get.assert_called_once_with("repos/test_owner/test_repo")
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
     source_code_list_dir_mock.assert_not_called()
@@ -2665,16 +2601,10 @@ def test_get_code_returns_none_when_rate_limited_after_retries(
 
     # Mock GitHub client to always return a rate limit 403
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         403,
         {"message": "API rate limit exceeded for 1.2.3.4."},
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2685,7 +2615,13 @@ def test_get_code_returns_none_when_rate_limited_after_retries(
     assert code_ref is None
     git_url_parse_mock.assert_has_calls([call(request_url), call(request_url)])
     # 3 attempts total: the initial call plus GITHUB_API_MAX_RETRIES - 1 retries
-    assert repo_mock.get.mock_calls == [call(), call(), call()]
+    github_client_mock.get.assert_has_calls(
+        [
+            call("repos/test_owner/test_repo"),
+            call("repos/test_owner/test_repo"),
+            call("repos/test_owner/test_repo"),
+        ]
+    )
     assert sleep_mock.mock_calls == [call(2.0), call(4.0)]
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
@@ -2744,19 +2680,13 @@ def test_get_code_returns_none_when_canonical_url_parse_invalid(
 
     # Mock GitHub client to return valid response
     github_client_mock = Mock()
-    repo_mock = Mock()
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         200,
         {
             "html_url": "https://some-invalid-url",  # Malformed URL that parses as invalid
             "url": "https://api.github.com/repos/test_owner/test_repo",
         },
     )
-    owner_mock = Mock()
-    owner_mock.__getitem__ = Mock(return_value=repo_mock)
-    repos_mock = Mock()
-    repos_mock.__getitem__ = Mock(return_value=owner_mock)
-    github_client_mock.repos = repos_mock
 
     source_code_manager = SourceCodeManager("cache_dir", github_client_mock, 86400)
 
@@ -2877,8 +2807,7 @@ class TestIsRateLimitResponseClassification:
 
 def _github_client_with_default_branch(status: int, default_branch: str) -> Any:
     github_client_mock = create_github_client_mock()
-    repo_mock = github_client_mock.repos["test_owner"]["test_repo"]
-    repo_mock.get.return_value = (
+    github_client_mock.get.return_value = (
         status,
         (
             {
@@ -3089,11 +3018,10 @@ def test_source_code_manager_remaps_default_branch(
     path_exists_mock.assert_called_once_with("cache_dir")
     list_dir_mock.assert_called_once_with("cache_dir")
     # The default branch is only looked up when the matching mirror remaps refs.
-    repo_info_get_mock = github_client_mock.repos["test_owner"]["test_repo"].get
     if expect_repo_info_lookup:
-        repo_info_get_mock.assert_called_once_with()
+        github_client_mock.get.assert_called_once_with("repos/test_owner/test_repo")
     else:
-        repo_info_get_mock.assert_not_called()
+        github_client_mock.get.assert_not_called()
 
 
 @pytest.mark.parametrize(
