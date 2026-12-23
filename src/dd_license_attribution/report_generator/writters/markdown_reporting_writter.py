@@ -152,6 +152,19 @@ def _find_root_row(
             package_version is None or row.version == package_version
         ):
             return row
+    if ecosystem == "go":
+        # GitHub reports Go module paths lowercased while go list keeps the
+        # canonical casing. Fall back to case-insensitive equality only after
+        # every row failed the exact-case pass, so an exact-case row always
+        # wins even when a case-variant row sorts first.
+        package_name_lower = package_name.lower()
+        for row in rows:
+            if (
+                row.component is not None
+                and row.component.lower() == package_name_lower
+                and (package_version is None or row.version == package_version)
+            ):
+                return row
     return None
 
 
@@ -179,11 +192,9 @@ def _package_name_matches(
         return _normalize_pypi_name(row_component) == _normalize_pypi_name(package_name)
     if ecosystem == "go":
         # GitHub reports Go module paths lowercased while go list keeps the
-        # canonical casing: try exact-case equality first, then case-insensitive.
-        return (
-            row_component == package_name
-            or row_component.lower() == package_name.lower()
-        )
+        # canonical casing. Keep the tier exact here; _find_root_row runs a
+        # separate case-insensitive fallback pass for Go after this one fails.
+        return row_component == package_name
     return row_component == package_name
 
 

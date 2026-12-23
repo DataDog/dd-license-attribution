@@ -462,6 +462,93 @@ def test_markdown_reporting_writter_resolves_go_root_row_ignoring_case() -> None
     ) in markdown
 
 
+def test_markdown_reporting_writter_go_root_prefers_exact_case_over_sorted_variant() -> (
+    None
+):
+    """A case-variant Go row must not win the root when an exact row exists.
+
+    Rows sort by component and uppercase sorts first, so a variant like
+    `github.com/DataDog/lib` is encountered before the exact-case row for a
+    lowercase document name; the exact-case row must still become the root.
+    """
+    metadata = [
+        Metadata(
+            name="github.com/DataDog/lib",
+            version="v1.0.0",
+            origin="https://github.com/DataDog/lib",
+            local_src_path=None,
+            license=["BSD-3-Clause"],
+            copyright=["Variant Corp"],
+        ),
+        Metadata(
+            name="github.com/datadog/lib",
+            version="v1.0.0",
+            origin="https://github.com/DataDog/lib",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["DataDog, Inc."],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/datadog/lib",
+        ecosystem="go",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: github.com/datadog/lib\n")
+    assert "| Package | `github.com/datadog/lib` |" in markdown
+    assert "| Version | v1.0.0 |" in markdown
+    assert "| License | ['MIT'] |" in markdown
+    # The exact-case row is the root; the variant row stays a dependency.
+    assert "| Dependencies | 1 |" in markdown
+    assert (
+        "| github.com/DataDog/lib | https://github.com/DataDog/lib | "
+        "['BSD-3-Clause'] | ['Variant Corp'] |"
+    ) in markdown
+
+
+def test_markdown_reporting_writter_go_root_without_any_match_falls_back_to_document_name() -> (
+    None
+):
+    """A Go document whose package matches no row keeps the document name as root.
+
+    This exercises the full exhaustion of the case-insensitive fallback pass:
+    every row fails both the exact pass and the case-insensitive pass, so no
+    row is consumed as the root and every row stays a dependency.
+    """
+    metadata = [
+        Metadata(
+            name="github.com/spf13/cobra",
+            version="v1.8.0",
+            origin="https://github.com/spf13/cobra",
+            local_src_path=None,
+            license=["Apache-2.0"],
+            copyright=["Cobra authors"],
+        ),
+        Metadata(
+            name="github.com/DataDog/lib",
+            version="v1.0.0",
+            origin="https://github.com/DataDog/lib",
+            local_src_path=None,
+            license=["BSD-3-Clause"],
+            copyright=["Variant Corp"],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/unknown/lib",
+        ecosystem="go",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: github.com/unknown/lib\n")
+    assert "| Package | `github.com/unknown/lib` |" in markdown
+    assert "| Dependencies | 2 |" in markdown
+
+
 def test_markdown_reporting_writter_rust_root_selection_stays_case_sensitive() -> None:
     metadata = [
         Metadata(

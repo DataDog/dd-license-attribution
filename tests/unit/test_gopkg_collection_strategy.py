@@ -2144,8 +2144,9 @@ def test_gopkg_merge_renames_lowercase_entry_to_canonical_module(
     )
 
 
+@pytest.mark.parametrize("reversed_modules", [False, True])
 def test_gopkg_merge_preserves_attribution_when_entry_version_is_empty(
-    mocker: pytest_mock.MockFixture,
+    mocker: pytest_mock.MockFixture, reversed_modules: bool
 ) -> None:
     """An empty entry version is unknown, not conflicting, so nothing is wiped.
 
@@ -2153,11 +2154,15 @@ def test_gopkg_merge_preserves_attribution_when_entry_version_is_empty(
     empty: they must never lose their attribution to the casing merge.
     """
     strategy = _local_path_strategy(mocker, ProjectScope.ALL, "example.com/seed")
+    modules = [
+        {"Path": "example.com/Lib", "Version": "v2.0.0", "Dir": "/tmp/lib"},
+        {"Path": "example.com/Other", "Version": "v1.0.0"},
+    ]
+    if reversed_modules:
+        modules.reverse()
     mock_output_from_command = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
-        return_value=_go_list_json(
-            [{"Path": "example.com/Lib", "Version": "v2.0.0", "Dir": "/tmp/lib"}]
-        ),
+        return_value=_go_list_json(modules),
     )
     mock_logger = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.logger"
@@ -2175,11 +2180,13 @@ def test_gopkg_merge_preserves_attribution_when_entry_version_is_empty(
 
     result = strategy.augment_metadata(initial_metadata)
 
-    assert len(result) == 1
-    assert result[0].name == "example.com/Lib"
-    assert result[0].version == "v2.0.0"
-    assert result[0].license == ["MIT"]
-    assert result[0].copyright == ["Acme"]
+    assert sorted((m.name or "", m.version) for m in result) == [
+        ("example.com/Lib", "v2.0.0"),
+        ("example.com/Other", "v1.0.0"),
+    ]
+    merged = next(m for m in result if m.name == "example.com/Lib")
+    assert merged.license == ["MIT"]
+    assert merged.copyright == ["Acme"]
     mock_logger.warning.assert_not_called()
     mock_output_from_command.assert_called_once_with(
         ["go", "list", "-json", "all"],
@@ -2188,8 +2195,9 @@ def test_gopkg_merge_preserves_attribution_when_entry_version_is_empty(
     )
 
 
+@pytest.mark.parametrize("reversed_modules", [False, True])
 def test_gopkg_merge_true_version_conflict_clears_attribution_with_warning(
-    mocker: pytest_mock.MockFixture,
+    mocker: pytest_mock.MockFixture, reversed_modules: bool
 ) -> None:
     """A casing merge between two different known versions clears attribution.
 
@@ -2198,11 +2206,15 @@ def test_gopkg_merge_true_version_conflict_clears_attribution_with_warning(
     versions.
     """
     strategy = _local_path_strategy(mocker, ProjectScope.ALL, "example.com/seed")
+    modules = [
+        {"Path": "example.com/Lib", "Version": "v2.0.0", "Dir": "/tmp/lib"},
+        {"Path": "example.com/Other", "Version": "v1.0.0"},
+    ]
+    if reversed_modules:
+        modules.reverse()
     mock_output_from_command = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
-        return_value=_go_list_json(
-            [{"Path": "example.com/Lib", "Version": "v2.0.0", "Dir": "/tmp/lib"}]
-        ),
+        return_value=_go_list_json(modules),
     )
     mock_logger = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.logger"
@@ -2220,11 +2232,13 @@ def test_gopkg_merge_true_version_conflict_clears_attribution_with_warning(
 
     result = strategy.augment_metadata(initial_metadata)
 
-    assert len(result) == 1
-    assert result[0].name == "example.com/Lib"
-    assert result[0].version == "v2.0.0"
-    assert result[0].license == []
-    assert result[0].copyright == []
+    assert sorted((m.name or "", m.version) for m in result) == [
+        ("example.com/Lib", "v2.0.0"),
+        ("example.com/Other", "v1.0.0"),
+    ]
+    wiped = next(m for m in result if m.name == "example.com/Lib")
+    assert wiped.license == []
+    assert wiped.copyright == []
     mock_logger.warning.assert_called_once_with(
         "Go module %s (version %s) and existing entry %s (version %s) differ "
         "only in case but claim different versions; renamed the entry to the "
@@ -2362,8 +2376,9 @@ def test_gopkg_merge_version_equal_module_consumes_the_entry(
     )
 
 
+@pytest.mark.parametrize("reversed_modules", [False, True])
 def test_gopkg_merge_appends_when_existing_entries_are_case_duplicates(
-    mocker: pytest_mock.MockFixture,
+    mocker: pytest_mock.MockFixture, reversed_modules: bool
 ) -> None:
     """A module facing two case-duplicate entries cannot pick one.
 
@@ -2371,9 +2386,15 @@ def test_gopkg_merge_appends_when_existing_entries_are_case_duplicates(
     canonical row, with a warning about the case-duplicate entries.
     """
     strategy = _local_path_strategy(mocker, ProjectScope.ALL, "example.com/seed")
+    modules = [
+        {"Path": "example.com/LIB", "Version": "v1.0.0"},
+        {"Path": "example.com/Other", "Version": "v1.0.0"},
+    ]
+    if reversed_modules:
+        modules.reverse()
     mock_output_from_command = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
-        return_value=_go_list_json([{"Path": "example.com/LIB", "Version": "v1.0.0"}]),
+        return_value=_go_list_json(modules),
     )
     mock_logger = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.logger"
@@ -2399,7 +2420,12 @@ def test_gopkg_merge_appends_when_existing_entries_are_case_duplicates(
 
     result = strategy.augment_metadata(initial_metadata)
 
-    assert len(result) == 3
+    assert sorted(m.name or "" for m in result) == [
+        "example.com/LIB",
+        "example.com/LiB",
+        "example.com/Other",
+        "example.com/lib",
+    ]
     appended = next(m for m in result if m.name == "example.com/LIB")
     assert appended.origin == "https://example.com/LIB"
     assert appended.version == "v1.0.0"
@@ -2421,6 +2447,128 @@ def test_gopkg_merge_appends_when_existing_entries_are_case_duplicates(
         ["go", "list", "-json", "all"],
         cwd="/tmp/go-resolve/seed",
         env={"GOTOOLCHAIN": "auto"},
+    )
+
+
+@pytest.mark.parametrize("reversed_modules", [False, True])
+def test_gopkg_merge_reservation_keeps_exact_entry_from_case_variant_module(
+    mocker: pytest_mock.MockFixture, reversed_modules: bool
+) -> None:
+    """A case-variant module cannot consume an entry reserved by an exact match.
+
+    When the batch contains a module whose exact name matches an existing
+    entry, that entry is reserved: a second module differing only in case
+    must not consume it through the case-insensitive fallback, whichever
+    order the batch lists them in.
+    """
+    strategy = _local_path_strategy(mocker, ProjectScope.ALL, "example.com/seed")
+    modules = [
+        {"Path": "example.com/Foo", "Version": "v1.0.0", "Dir": "/tmp/foo-exact"},
+        {"Path": "example.com/FOO", "Version": "v1.0.0", "Dir": "/tmp/foo-variant"},
+    ]
+    if reversed_modules:
+        modules.reverse()
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value=_go_list_json(modules),
+    )
+    initial_metadata = [
+        Metadata(
+            name="example.com/Foo",
+            origin="pkg:golang/example.com/Foo",
+            local_src_path=None,
+            license=["MIT"],
+            version="v1.0.0",
+            copyright=["Acme"],
+        )
+    ]
+
+    result = strategy.augment_metadata(initial_metadata)
+
+    assert sorted(m.name or "" for m in result) == [
+        "example.com/FOO",
+        "example.com/Foo",
+    ]
+    exact = next(m for m in result if m.name == "example.com/Foo")
+    assert exact.license == ["MIT"]
+    assert exact.copyright == ["Acme"]
+    assert exact.local_src_path == "/tmp/foo-exact"
+    assert exact.origin == "https://example.com/Foo"
+    variant = next(m for m in result if m.name == "example.com/FOO")
+    assert variant.license == []
+    assert variant.local_src_path == "/tmp/foo-variant"
+    assert variant.origin == "https://example.com/FOO"
+    mock_output_from_command.assert_called_once_with(
+        ["go", "list", "-json", "all"],
+        cwd="/tmp/go-resolve/seed",
+        env={"GOTOOLCHAIN": "auto"},
+    )
+
+
+def test_gopkg_merge_collapses_duplicate_paths_last_occurrence_wins(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    """A module reported by two scanned go.mod directories collapses to one row.
+
+    Each directory runs its own `go list`, so the same module path can reach
+    the batch twice with different versions; the last occurrence wins for
+    version and directory so the conflict decision and the written values
+    come from the same occurrence.
+    """
+    mock_source_code_manager = mocker.Mock()
+    mock_source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        "https://api.github.com/repos/org/repo",
+    )
+    strategy = GoPkgMetadataCollectionStrategy(
+        "https://github.com/org/repo",
+        mock_source_code_manager,
+        ProjectScope.ALL,
+    )
+    mock_source_code_manager.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path="cache_dir/org_repo",
+        local_full_path="cache_dir/org_repo",
+    )
+    mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
+        return_value="module github.com/org/repo/dir1\n",
+    )
+    mock_walk_directory = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.walk_directory",
+        return_value=[
+            ("cache_dir/org_repo/dir1", [], ["go.mod"]),
+            ("cache_dir/org_repo/dir2", [], ["go.mod"]),
+        ],
+    )
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        side_effect=[
+            """{"ImportPath": "github.com/org/dep",
+    "Module": {"Path": "github.com/org/dep", "Version": "v1.0.0",
+    "Dir": "cache_dir/org_repo/dir1"}}""",
+            """{"ImportPath": "github.com/org/dep",
+    "Module": {"Path": "github.com/org/dep", "Version": "v2.0.0",
+    "Dir": "cache_dir/org_repo/dir2"}}""",
+        ],
+    )
+
+    result = strategy.augment_metadata([])
+
+    assert [(m.name, m.version, m.local_src_path) for m in result] == [
+        ("github.com/org/dep", "v2.0.0", "cache_dir/org_repo/dir2")
+    ]
+    assert mock_output_from_command.call_count == 2
+    assert mock_output_from_command.call_args_list[0].kwargs["cwd"] == (
+        "cache_dir/org_repo/dir1"
+    )
+    assert mock_output_from_command.call_args_list[1].kwargs["cwd"] == (
+        "cache_dir/org_repo/dir2"
+    )
+    mock_walk_directory.assert_called_once_with("cache_dir/org_repo")
+    mock_source_code_manager.get_code.assert_called_once_with(
+        "https://github.com/org/repo"
     )
 
 
