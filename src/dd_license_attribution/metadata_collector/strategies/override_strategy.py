@@ -5,6 +5,7 @@
 # This product includes software developed at Datadog (https://www.datadoghq.com/).
 # Copyright 2024-present Datadog, Inc.
 
+import copy
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -70,7 +71,10 @@ class OverrideCollectionStrategy(MetadataCollectionStrategy):
                             raise ValueError(
                                 "Replacement for add should always be a dictionary."
                             )
-                        metadata.append(rule.replacement)
+                        # Append a copy: later strategies may mutate or
+                        # rename metadata rows, which must never alter the
+                        # rule applied again on later passes.
+                        metadata.append(copy.deepcopy(rule.replacement))
                         if rule in self.unused_rules:
                             self.unused_rules.remove(rule)
                     elif rule.override_type == OverrideType.REMOVE:

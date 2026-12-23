@@ -152,6 +152,41 @@ def _find_root_row(
             package_version is None or row.version == package_version
         ):
             return row
+    if ecosystem is None:
+        # Repository URL scans pass no ecosystem. The Go collection can list
+        # the root under the go.mod casing rather than the URL casing, so a
+        # github.com/owner/repo document recovers the root from the unique row
+        # whose component and origin both name the repository ignoring case.
+        repository_name = package_name.lower()
+        repository_segments = repository_name.split("/")
+        if (
+            len(repository_segments) == 3
+            and repository_segments[0] == "github.com"
+            and all(repository_segments)
+        ):
+            matching_rows = [
+                row
+                for row in rows
+                if row.component is not None
+                and row.component.lower() == repository_name
+                and (row.origin or "").lower() == f"https://{repository_name}"
+                and (package_version is None or row.version == package_version)
+            ]
+            if len(matching_rows) == 1:
+                return matching_rows[0]
+    if ecosystem == "go":
+        # GitHub reports Go module paths lowercased while go list keeps the
+        # canonical casing. Fall back to case-insensitive equality only after
+        # every row failed the exact-case pass, so an exact-case row always
+        # wins even when a case-variant row sorts first.
+        package_name_lower = package_name.lower()
+        for row in rows:
+            if (
+                row.component is not None
+                and row.component.lower() == package_name_lower
+                and (package_version is None or row.version == package_version)
+            ):
+                return row
     return None
 
 
@@ -177,6 +212,11 @@ def _package_name_matches(
         return False
     if ecosystem == "pypi":
         return _normalize_pypi_name(row_component) == _normalize_pypi_name(package_name)
+    if ecosystem == "go":
+        # GitHub reports Go module paths lowercased while go list keeps the
+        # canonical casing. Keep the tier exact here; _find_root_row runs a
+        # separate case-insensitive fallback pass for Go after this one fails.
+        return row_component == package_name
     return row_component == package_name
 
 
