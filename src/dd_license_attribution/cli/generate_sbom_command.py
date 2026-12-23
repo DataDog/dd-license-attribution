@@ -20,7 +20,6 @@ from typing import Annotated, Any, get_args, get_origin
 
 import click
 import typer
-from agithub.GitHub import GitHub
 from giturlparse import parse as parse_git_url
 
 from dd_license_attribution.adaptors.os import (
@@ -115,6 +114,7 @@ from dd_license_attribution.report_generator.writters.markdown_reporting_writter
 from dd_license_attribution.report_generator.writters.spdx_reporting_writter import (
     SPDXReportingWritter,
 )
+from dd_license_attribution.utils.github_client import GitHubClient
 from dd_license_attribution.utils.logging import setup_logging
 
 # Get application-specific logger
@@ -820,9 +820,9 @@ def generate_sbom(
             enabled_strategies["ScanCodeToolkitMetadataCollectionStrategy"] = False
 
         if no_gh_auth or not github_token:
-            github_client = GitHub()
+            github_client = GitHubClient()
         else:
-            github_client = GitHub(token=github_token)
+            github_client = GitHubClient(token=github_token)
 
         strategies: list[MetadataCollectionStrategy] = []
 

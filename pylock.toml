@@ -5,12 +5,6 @@ created-by = "uv"
 requires-python = ">=3.11"
 
 [[packages]]
-name = "agithub"
-version = "2.2.2"
-sdist = { url = "https://files.pythonhosted.org/packages/08/18/15907c4c213521ef2887335a86b1be326a598f0aa5475858717f2feb52d5/agithub-2.2.2.tar.gz", upload-time = 2019-11-12T16:44:12Z, size = 21891, hashes = { sha256 = "321aa5fc688fde2970562b35c991881b69a13f57372d554a0fab184df85fa8a7" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/2e/2a/345fffa0098084ffc54c655b81e896e19adc4e2ff0e16658f7929d8b5272/agithub-2.2.2-py2.py3-none-any.whl", upload-time = 2019-11-12T16:44:10Z, size = 20838, hashes = { sha256 = "5f50071536db0cc9611859e761d7c3dc6f951a8535029bf6af7fb22744b7e118" } }]
-
-[[packages]]
 name = "annotated-doc"
 version = "0.0.5"
 sdist = { url = "https://files.pythonhosted.org/packages/5a/8e/38aa427ed5402449e226975b649c5dc73ccadfefeb95e6aecb8f8ea4b6b6/annotated_doc-0.0.5.tar.gz", upload-time = 2026-07-28T13:50:58Z, size = 10758, hashes = { sha256 = "c7e58ce09192557605d8bbd92836d7e1d520ac9580096042c0bfd197efacf1bb" } }

@@ -20,7 +20,6 @@ from typing import Any
 logger = logging.getLogger("dd_license_attribution")
 
 import pytz
-from agithub.GitHub import GitHub
 from giturlparse import parse as parse_git_url
 
 from dd_license_attribution.adaptors.os import (
@@ -47,6 +46,7 @@ from dd_license_attribution.artifact_management.artifact_manager import (
     ArtifactManager,
     SourceCodeReference,
 )
+from dd_license_attribution.utils.github_client import GitHubClient
 
 NONINTERACTIVE_GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",
@@ -101,14 +101,13 @@ def _output_from_git_command(args: list[str], git_env: dict[str, str] | None) ->
     )
 
 
-def github_response_headers(github_client: GitHub) -> dict[str, str] | None:
+def github_response_headers(github_client: GitHubClient) -> dict[str, str] | None:
     """Return the API client's most recent response headers, if usable.
 
-    The agithub API class exposes getheaders() returning the headers of
-    the last performed request (list of (name, value) pairs or a mapping,
-    depending on the client version). Tolerate any client implementation
-    and return None when the headers cannot be read, so callers can fall
-    back to inspecting the response body.
+    ``GitHubClient.getheaders()`` returns the headers of the last performed
+    request. Tolerate any client implementation and return None when the
+    headers cannot be read, so callers can fall back to inspecting the
+    response body.
 
     Args:
         github_client: The GitHub API client instance.
@@ -270,7 +269,7 @@ def _is_transient_response(
 
 def github_api_get_with_retry(
     fetch: Callable[[], tuple[int, dict[str, Any] | None]],
-    github_client: GitHub,
+    github_client: GitHubClient,
 ) -> tuple[int, dict[str, Any] | None, int]:
     """Perform a GitHub API fetch, retrying transient failures.
 
@@ -549,7 +548,7 @@ class SourceCodeManager(ArtifactManager):
     def __init__(
         self,
         local_cache_dir: str,
-        github_client: GitHub,
+        github_client: GitHubClient,
         local_cache_ttl: int = 86400,
         mirrors: list[MirrorSpec] | None = None,
     ) -> None:
@@ -742,7 +741,7 @@ class SourceCodeManager(ArtifactManager):
             A tuple of (status_code, repository_dict) for the (possibly
             redirect-resolved) lookup.
         """
-        status, result = self.github_client.repos[owner][repo].get()
+        status, result = self.github_client.get(f"repos/{owner}/{repo}")
 
         # Handle redirects (301) for renamed/transferred repositories
         if status == 301 and result and "url" in result:
@@ -758,11 +757,7 @@ class SourceCodeManager(ArtifactManager):
             api_prefix = "https://api.github.com/"
             if redirect_url.startswith(api_prefix):
                 path = redirect_url[len(api_prefix) :]
-                path_parts = path.split("/")
-                endpoint = self.github_client
-                for part in path_parts:
-                    endpoint = endpoint[part]
-                status, result = endpoint.get()
+                status, result = self.github_client.get(path)
 
         return (status, result)
 

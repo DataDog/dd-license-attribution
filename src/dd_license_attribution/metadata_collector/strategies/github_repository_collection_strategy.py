@@ -5,7 +5,6 @@
 # This product includes software developed at Datadog (https://www.datadoghq.com/).
 # Copyright 2024-present Datadog, Inc.
 
-from agithub.GitHub import GitHub
 from giturlparse import parse as parse_git_url
 
 from dd_license_attribution.artifact_management.source_code_manager import (
@@ -15,10 +14,13 @@ from dd_license_attribution.metadata_collector.metadata import Metadata
 from dd_license_attribution.metadata_collector.strategies.abstract_collection_strategy import (
     MetadataCollectionStrategy,
 )
+from dd_license_attribution.utils.github_client import GitHubClient
 
 
 class GitHubRepositoryMetadataCollectionStrategy(MetadataCollectionStrategy):
-    def __init__(self, github_client: GitHub, source_code_manager: SourceCodeManager):
+    def __init__(
+        self, github_client: GitHubClient, source_code_manager: SourceCodeManager
+    ):
         self.client = github_client
         self.source_code_manager = source_code_manager
 

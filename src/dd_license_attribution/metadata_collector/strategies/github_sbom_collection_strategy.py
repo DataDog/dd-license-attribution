@@ -25,7 +25,6 @@ from dd_license_attribution.utils.custom_splitting import CustomSplit
 
 __all__ = ["GitHubSbomMetadataCollectionStrategy", "ProjectScope"]
 
-from agithub.GitHub import GitHub
 from giturlparse import parse as parse_git_url
 
 from dd_license_attribution.artifact_management.source_code_manager import (
@@ -37,6 +36,7 @@ from dd_license_attribution.artifact_management.source_code_manager import (
     has_repository_path,
 )
 from dd_license_attribution.utils.bounded_download import download_bounded
+from dd_license_attribution.utils.github_client import GitHubClient
 
 # Delays applied between successive fetch attempts of a pending GitHub SBOM
 # report. The first fetch is immediate; each pending (202) response is
@@ -172,7 +172,7 @@ class GitHubSbomMetadataCollectionStrategy(MetadataCollectionStrategy):
     # constructor
     def __init__(
         self,
-        github_client: GitHub,
+        github_client: GitHubClient,
         source_code_manager: SourceCodeManager,
         project_scope: ProjectScope,
         company_suffixes: list[str] | None = None,
@@ -536,9 +536,9 @@ class GitHubSbomMetadataCollectionStrategy(MetadataCollectionStrategy):
             "Requesting GitHub SBOM report generation for '%s/%s'.", owner, repo
         )
         status, result, _ = github_api_get_with_retry(
-            lambda: self.client.repos[owner][repo]["dependency-graph"]["sbom"][
-                "generate-report"
-            ].get(),
+            lambda: self.client.get(
+                f"repos/{owner}/{repo}/dependency-graph/sbom/generate-report"
+            ),
             self.client,
         )
         if status == 201:
@@ -571,9 +571,9 @@ class GitHubSbomMetadataCollectionStrategy(MetadataCollectionStrategy):
         pending_retries = 0
         while True:
             status, _, _ = github_api_get_with_retry(
-                lambda: self.client.repos[owner][repo]["dependency-graph"]["sbom"][
-                    "fetch-report"
-                ][report_id].get(),
+                lambda: self.client.get(
+                    f"repos/{owner}/{repo}/dependency-graph/sbom/fetch-report/{report_id}"
+                ),
                 self.client,
             )
             logger.debug(

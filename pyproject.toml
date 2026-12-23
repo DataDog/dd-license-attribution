@@ -18,7 +18,6 @@ classifiers = [
     "Operating System :: OS Independent"
 ]
 dependencies = [
-    "agithub",
     # Constraint, not a direct import. pluggy 1.7.0 (released 2026-10-15)
     # hardened hookspec discovery to static attribute lookup: a module-level
     # class decorated with HookspecMarker is no longer a discoverable spec
@@ -127,10 +126,6 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "scancode"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "agithub.GitHub"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
