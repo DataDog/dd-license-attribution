@@ -144,8 +144,8 @@ def test_gopkg_collection_strategy_adds_gopkg_metadata_to_list_of_dependencies(
 
     mock_output_from_command.side_effect = [
         deps_list_json_1,
-        branch_detection_output,
         deps_list_json_3,
+        branch_detection_output,
     ]
 
     mock_open_file = mocker.patch(
@@ -231,6 +231,11 @@ def test_gopkg_collection_strategy_adds_gopkg_metadata_to_list_of_dependencies(
                 env={"GOTOOLCHAIN": "auto"},
             ),
             mocker.call(
+                ["go", "list", "-json", "all"],
+                cwd="org_package1/package3",
+                env={"GOTOOLCHAIN": "auto"},
+            ),
+            mocker.call(
                 [
                     "git",
                     "ls-remote",
@@ -238,11 +243,6 @@ def test_gopkg_collection_strategy_adds_gopkg_metadata_to_list_of_dependencies(
                     "https://github.com/org/package1",
                     "HEAD",
                 ]
-            ),
-            mocker.call(
-                ["go", "list", "-json", "all"],
-                cwd="org_package1/package3",
-                env={"GOTOOLCHAIN": "auto"},
             ),
         ]
     )
@@ -328,8 +328,8 @@ require github.com/org/package1 v1.0
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
         side_effect=[
             deps_list_json_top,
-            branch_detection_output,
             deps_list_json_src,
+            branch_detection_output,
         ],
     )
 
@@ -395,6 +395,11 @@ require github.com/org/package1 v1.0
                 env={"GOTOOLCHAIN": "auto"},
             ),
             mocker.call(
+                ["go", "list", "-json", "all"],
+                cwd="org_package1/src",
+                env={"GOTOOLCHAIN": "auto"},
+            ),
+            mocker.call(
                 [
                     "git",
                     "ls-remote",
@@ -402,11 +407,6 @@ require github.com/org/package1 v1.0
                     "https://github.com/org/package1",
                     "HEAD",
                 ]
-            ),
-            mocker.call(
-                ["go", "list", "-json", "all"],
-                cwd="org_package1/src",
-                env={"GOTOOLCHAIN": "auto"},
             ),
         ]
     )
@@ -2508,12 +2508,14 @@ def test_gopkg_merge_reservation_keeps_exact_entry_from_case_variant_module(
 def test_gopkg_merge_collapses_duplicate_paths_last_occurrence_wins(
     mocker: pytest_mock.MockFixture,
 ) -> None:
-    """A module reported by two scanned go.mod directories collapses to one row.
+    """A module reported by two scanned go.mod directories collapses to one record.
 
     Each directory runs its own `go list`, so the same module path can reach
-    the batch twice with different versions; the last occurrence wins for
-    version and directory so the conflict decision and the written values
-    come from the same occurrence.
+    the repository-level batch twice with different versions; the last
+    occurrence wins before the merge, so the version-conflict decision runs
+    against the version that is actually written. Without the collapse the
+    first occurrence would consume the lowercase entry version-equal and
+    keep its attribution; with it, the conflicting last occurrence wipes it.
     """
     mock_source_code_manager = mocker.Mock()
     mock_source_code_manager.get_canonical_urls.return_value = (
@@ -2531,10 +2533,6 @@ def test_gopkg_merge_collapses_duplicate_paths_last_occurrence_wins(
         local_root_path="cache_dir/org_repo",
         local_full_path="cache_dir/org_repo",
     )
-    mocker.patch(
-        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
-        return_value="module github.com/org/repo/dir1\n",
-    )
     mock_walk_directory = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.walk_directory",
         return_value=[
@@ -2542,23 +2540,53 @@ def test_gopkg_merge_collapses_duplicate_paths_last_occurrence_wins(
             ("cache_dir/org_repo/dir2", [], ["go.mod"]),
         ],
     )
+    mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
+        return_value="module github.com/org/repo/dir1\n",
+    )
     mock_output_from_command = mocker.patch(
         "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
         side_effect=[
-            """{"ImportPath": "github.com/org/dep",
-    "Module": {"Path": "github.com/org/dep", "Version": "v1.0.0",
+            """{"ImportPath": "github.com/org/Dep",
+    "Module": {"Path": "github.com/org/Dep", "Version": "v1.0.0",
     "Dir": "cache_dir/org_repo/dir1"}}""",
-            """{"ImportPath": "github.com/org/dep",
-    "Module": {"Path": "github.com/org/dep", "Version": "v2.0.0",
+            """{"ImportPath": "github.com/org/Dep",
+    "Module": {"Path": "github.com/org/Dep", "Version": "v2.0.0",
     "Dir": "cache_dir/org_repo/dir2"}}""",
         ],
     )
-
-    result = strategy.augment_metadata([])
-
-    assert [(m.name, m.version, m.local_src_path) for m in result] == [
-        ("github.com/org/dep", "v2.0.0", "cache_dir/org_repo/dir2")
+    mock_logger = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.logger"
+    )
+    initial_metadata = [
+        Metadata(
+            name="github.com/org/dep",
+            origin="pkg:golang/github.com/org/dep@v1.0.0",
+            local_src_path=None,
+            license=["MIT"],
+            version="v1.0.0",
+            copyright=["Acme"],
+        )
     ]
+
+    result = strategy.augment_metadata(initial_metadata)
+
+    assert [(m.name, m.version, m.license) for m in result] == [
+        ("github.com/org/Dep", "v2.0.0", [])
+    ]
+    merged = result[0]
+    assert merged.local_src_path == "cache_dir/org_repo/dir2"
+    assert merged.copyright == []
+    mock_logger.warning.assert_called_once_with(
+        "Go module %s (version %s) and existing entry %s (version %s) differ "
+        "only in case but claim different versions; renamed the entry to the "
+        "canonical module path and cleared its license and copyright "
+        "attribution",
+        "github.com/org/Dep",
+        "v2.0.0",
+        "github.com/org/dep",
+        "v1.0.0",
+    )
     assert mock_output_from_command.call_count == 2
     assert mock_output_from_command.call_args_list[0].kwargs["cwd"] == (
         "cache_dir/org_repo/dir1"

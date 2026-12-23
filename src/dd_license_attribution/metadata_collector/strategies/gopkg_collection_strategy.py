@@ -84,6 +84,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             source_code_ref.local_root_path
         )
         analyzed_modules: set[str] = set()
+        discovered_modules: list[dict[str, Any]] = []
         for root, _, files in walk_directory(source_code_ref.local_full_path):
             if "go.mod" in files:
                 if self._is_example_package(root):
@@ -92,7 +93,6 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 module_data_list = self._run_go_list_modules(
                     root, disable_workspace=disable_workspace
                 )
-                batch: list[dict[str, Any]] = []
                 for module_data in module_data_list:
                     if (
                         self.only_transitive_dependencies
@@ -112,8 +112,12 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                             current_module_dir=current_module_dir,
                         ):
                             continue
-                    batch.append(module_data)
-                self._merge_batch(metadata, batch)
+                    discovered_modules.append(module_data)
+        # Merge every discovered module as one repository-level batch so the
+        # reservation set and conflict decisions cover the whole walk, and
+        # the same module path reported by several go.mod directories reaches
+        # the merge as duplicate records collapsed by exact path.
+        self._merge_batch(metadata, discovered_modules)
 
         return [entry for entry in metadata if entry.name not in analyzed_modules]
 
