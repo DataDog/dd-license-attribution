@@ -2505,6 +2505,65 @@ def test_gopkg_merge_reservation_keeps_exact_entry_from_case_variant_module(
     )
 
 
+def test_gopkg_collection_strategy_continues_walk_after_example_project(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    """The walk keeps scanning go.mod directories after skipping an examples one.
+
+    An example package is skipped, not a walk terminator: a valid module
+    directory discovered after it must still be collected.
+    """
+    mock_source_code_manager = mocker.Mock()
+    mock_source_code_manager.get_canonical_urls.return_value = (
+        "https://github.com/org/repo",
+        "https://api.github.com/repos/org/repo",
+    )
+    strategy = GoPkgMetadataCollectionStrategy(
+        "https://github.com/org/repo",
+        mock_source_code_manager,
+        ProjectScope.ALL,
+    )
+    mock_source_code_manager.get_code.return_value = SourceCodeReference(
+        repo_url="https://github.com/org/repo",
+        branch="main",
+        local_root_path="cache_dir/org_repo",
+        local_full_path="cache_dir/org_repo",
+    )
+    mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.walk_directory",
+        return_value=[
+            ("cache_dir/org_repo/examples", [], ["go.mod"]),
+            ("cache_dir/org_repo/lib", [], ["go.mod"]),
+        ],
+    )
+    mock_open_file = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.open_file",
+        side_effect=[
+            "module github.com/org/repo/examples\nrequire github.com/org/repo v1.0.0\n",
+            "module github.com/org/repo/lib\n",
+        ],
+    )
+    mock_output_from_command = mocker.patch(
+        "dd_license_attribution.metadata_collector.strategies.gopkg_collection_strategy.output_from_command",
+        return_value="""{"ImportPath": "github.com/org/dep",
+    "Module": {"Path": "github.com/org/dep", "Version": "v1.0.0"}}""",
+    )
+
+    result = strategy.augment_metadata([])
+
+    assert [(m.name, m.version) for m in result] == [("github.com/org/dep", "v1.0.0")]
+    assert mock_output_from_command.call_count == 1
+    assert mock_output_from_command.call_args_list[0].kwargs["cwd"] == (
+        "cache_dir/org_repo/lib"
+    )
+    mock_open_file.assert_has_calls(
+        [
+            call("cache_dir/org_repo/examples/go.mod"),
+            call("cache_dir/org_repo/lib/go.mod"),
+        ]
+    )
+
+
 def test_gopkg_merge_collapses_duplicate_paths_last_occurrence_wins(
     mocker: pytest_mock.MockFixture,
 ) -> None:

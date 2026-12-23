@@ -549,6 +549,37 @@ def test_markdown_reporting_writter_go_root_without_any_match_falls_back_to_docu
     assert "| Dependencies | 2 |" in markdown
 
 
+def test_markdown_reporting_writter_go_root_fallback_honors_document_version() -> None:
+    """The case-insensitive Go root fallback applies the document's version check.
+
+    A document name carrying a version must only claim a fallback row whose
+    version equals it, so the row's license reaches the report instead of an
+    empty root package.
+    """
+    metadata = [
+        Metadata(
+            name="github.com/datadog/lib",
+            version="v1.2.3",
+            origin="https://github.com/DataDog/lib",
+            local_src_path=None,
+            license=["MIT"],
+            copyright=["DataDog, Inc."],
+        ),
+    ]
+    markdown_report_writter = MarkdownReportingWritter(
+        document_name="github.com/DataDog/lib@v1.2.3",
+        ecosystem="go",
+        created_at=lambda: datetime(2026, 6, 24, 12, 30, 0),
+    )
+
+    markdown = markdown_report_writter.write(metadata)
+
+    assert markdown.startswith("# License Compliance Report: github.com/datadog/lib\n")
+    assert "| Package | `github.com/datadog/lib` |" in markdown
+    assert "| Version | v1.2.3 |" in markdown
+    assert "| License | ['MIT'] |" in markdown
+
+
 def test_markdown_reporting_writter_rust_root_selection_stays_case_sensitive() -> None:
     metadata = [
         Metadata(
