@@ -33,6 +33,24 @@ from dd_license_attribution.metadata_collector.strategies.abstract_collection_st
 
 logger = logging.getLogger("dd_license_attribution")
 
+# A trailing major-version path segment such as "v2" is lowercase in a
+# canonical module path, while "V2" is an ordinary path segment.
+_MAJOR_VERSION_SEGMENT = re.compile(r"[vV][0-9]+")
+# Origins that identify a package registry other than Go modules.
+_REGISTRY_ORIGIN_PREFIXES = ("pypi:", "npm:")
+
+
+def _casing_key(module_path: str) -> str:
+    """Key comparing Go module paths ignoring case.
+
+    A trailing vN-shaped segment keeps its case: "example.com/lib/V2" and
+    "example.com/lib/v2" are distinct modules and must never merge.
+    """
+    head, separator, last_segment = module_path.rpartition("/")
+    if separator and _MAJOR_VERSION_SEGMENT.fullmatch(last_segment):
+        return head.lower() + separator + last_segment
+    return module_path.lower()
+
 
 class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
     def __init__(
@@ -51,6 +69,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         )
         self.single_module = single_module
         self._head_branch_cache: dict[str, str] = {}
+        self._module_graph_cache: dict[tuple[str, bool], set[str]] = {}
 
         self._requested_top_package = top_package
         if local_project_path is not None:
@@ -85,11 +104,13 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         )
         analyzed_modules: set[str] = set()
         discovered_modules: list[dict[str, Any]] = []
+        scanned_module_dirs: list[tuple[str, bool]] = []
         for root, _, files in walk_directory(source_code_ref.local_full_path):
             if "go.mod" in files:
                 if self._is_example_package(root):
                     continue
                 current_module_dir = real_path(root)
+                scanned_module_dirs.append((root, disable_workspace))
                 module_data_list = self._run_go_list_modules(
                     root, disable_workspace=disable_workspace
                 )
@@ -117,7 +138,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         # reservation set and conflict decisions cover the whole walk, and
         # the same module path reported by several go.mod directories reaches
         # the merge as duplicate records collapsed by exact path.
-        self._merge_batch(metadata, discovered_modules)
+        self._merge_batch(metadata, discovered_modules, scanned_module_dirs)
 
         return [entry for entry in metadata if entry.name not in analyzed_modules]
 
@@ -150,7 +171,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             ):
                 continue
             batch.append(module_data)
-        self._merge_batch(metadata, batch)
+        self._merge_batch(metadata, batch, [(module_dir, True)])
         return metadata
 
     def _matches_root_project(
@@ -170,13 +191,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         module_dir = module_data.get("Dir")
         if module_dir is not None and real_path(module_dir) != selected_module_dir:
             return False
-        seed_urls = {self.top_package, self._requested_top_package}
-        seed_names = {
-            url.removeprefix("https://").removeprefix("http://") for url in seed_urls
-        }
-        if any(
-            meta.origin in seed_urls or meta.name in seed_names for meta in metadata
-        ):
+        if any(self._is_seed_entry(meta) for meta in metadata):
             return True
         # Case-insensitive fallback, reached only when every case-sensitive
         # tier above failed: GitHub SBOM entries carry lowercased Go module
@@ -188,6 +203,35 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             meta.name is not None and meta.name.lower() == module_path.lower()
             for meta in metadata
         )
+
+    def _is_seed_entry(self, entry: Metadata) -> bool:
+        """Whether the entry carries the requested repository's identity."""
+        seed_urls = {self.top_package, self._requested_top_package}
+        seed_names = {
+            url.removeprefix("https://").removeprefix("http://") for url in seed_urls
+        }
+        return entry.origin in seed_urls or entry.name in seed_names
+
+    def _is_consumable_entry(self, entry: Metadata) -> bool:
+        """Whether a case-variant go list module may consume the entry.
+
+        Only a genuine lowercase GitHub SBOM projection of a Go module is
+        consumable: GitHub lowercases the whole path, so mixed-case names
+        (such as curated override additions) keep their identity; npm,
+        PyPI, and other non-Go rows are never touched; and the seed row
+        keeps the repository URL spelling that Python dependency discovery
+        and repository-mode Markdown match against.
+        """
+        name = entry.name
+        if name is None or name != name.lower() or name.startswith("@"):
+            return False
+        if "." not in name.split("/", 1)[0]:
+            return False
+        if entry.origin is not None and entry.origin.startswith(
+            _REGISTRY_ORIGIN_PREFIXES
+        ):
+            return False
+        return not self._is_seed_entry(entry)
 
     def _augment_metadata_from_local_path(
         self, metadata: list[Metadata]
@@ -231,6 +275,9 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             # An empty listing is not a fallback signal: it means `go list`
             # itself failed, which is handled by the early return below.
             module_data_list = self._run_go_module_graph(project_path)
+            self._module_graph_cache[(project_path, False)] = {
+                module_data["Path"] for module_data in module_data_list
+            }
         if not module_data_list:
             return metadata
 
@@ -241,7 +288,7 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         ]
         if self.only_root_project:
             batch = self._match_seed_modules(batch, root_package_names)
-        self._merge_batch(metadata, batch)
+        self._merge_batch(metadata, batch, [(project_path, False)])
 
         return metadata
 
@@ -356,19 +403,25 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
 
         return list(seen_modules.values())
 
-    def _run_go_module_graph(self, project_path: str) -> list[dict[str, Any]]:
+    def _run_go_module_graph(
+        self, project_path: str, disable_workspace: bool = False
+    ) -> list[dict[str, Any]]:
         """Run go list -m -json all and return deduplicated module dicts.
 
         Used in module-graph fallback mode (the resolved project has no
         importable dependency packages): the module graph provides the
         transitive dependency closure at the module level. The synthetic main
         module is filtered out; every remaining entry is already shaped like a
-        module dict (Path, Version, and optionally Dir).
+        module dict (Path, Version, and optionally Dir). When
+        disable_workspace is set, any enclosing go.work is ignored.
         """
+        env = {"GOTOOLCHAIN": "auto"}
+        if disable_workspace:
+            env["GOWORK"] = "off"
         output = output_from_command(
             ["go", "list", "-m", "-json", "all"],
             cwd=project_path,
-            env={"GOTOOLCHAIN": "auto"},
+            env=env,
         )
         if not output.strip():
             logger.warning("go list -m produced no output in %s", project_path)
@@ -391,8 +444,25 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
 
         return list(seen_modules.values())
 
+    def _module_graph_paths(
+        self, project_path: str, disable_workspace: bool
+    ) -> set[str]:
+        """Module graph paths for one scanned go.mod directory, probed once."""
+        cache_key = (project_path, disable_workspace)
+        if cache_key not in self._module_graph_cache:
+            self._module_graph_cache[cache_key] = {
+                module_data["Path"]
+                for module_data in self._run_go_module_graph(
+                    project_path, disable_workspace=disable_workspace
+                )
+            }
+        return self._module_graph_cache[cache_key]
+
     def _merge_batch(
-        self, metadata: list[Metadata], module_data_list: list[dict[str, Any]]
+        self,
+        metadata: list[Metadata],
+        module_data_list: list[dict[str, Any]],
+        module_graph_dirs: list[tuple[str, bool]],
     ) -> None:
         """Merge one go list batch into the metadata list.
 
@@ -400,16 +470,16 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         go list reports the canonical casing, so the same module can reach
         this point under two spellings. Cross-source casing collisions merge
         into the canonical go list row with attribution preserved unless
-        both versions are known and different; two distinct go list modules
+        both versions are known and different or the module is replaced;
+        only eligible entries (see _is_consumable_entry) merge; two distinct go list modules
         that differ only in case never merge with each other, and no
         decision depends on the order the modules appear in the batch.
+        module_graph_dirs lists the scanned go.mod directories whose module
+        graph is probed, only when a case-insensitive merge is possible.
         """
-        # Collapse the batch by exact Path: the last occurrence wins for
-        # Version and Dir so the conflict decision and the written version
-        # come from the same occurrence.
-        collapsed: dict[str, dict[str, Any]] = {}
-        for module_data in module_data_list:
-            collapsed[module_data["Path"]] = module_data
+        collapsed, observed_versions, replaced_paths = self._collapse_batch(
+            module_data_list
+        )
 
         # Index the existing entries once per batch. The exact index keeps
         # the first entry per name, as the previous per-module scan did.
@@ -422,30 +492,51 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
             if entry.name is None:
                 continue
             exact_index.setdefault(entry.name, entry)
-            if entry.name in collapsed:
+            if entry.name in collapsed or not self._is_consumable_entry(entry):
                 continue
-            lowercase_index.setdefault(entry.name.lower(), []).append(entry)
+            lowercase_index.setdefault(_casing_key(entry.name), []).append(entry)
 
-        # Resolve every module against the pre-batch indexes before any
-        # metadata is mutated, so the outcome cannot depend on module order.
-        rename_plans: dict[int, tuple[Metadata, list[str]]] = {}
+        # Every case-variant path in the batch is a contender for the entry
+        # sharing its casing key, including paths that exact-match their own
+        # rows: an entry that is ambiguous stays ambiguous in later finder
+        # passes, even after an override removes one variant's row. All
+        # decisions use the pre-batch indexes before any metadata is
+        # mutated, so the outcome cannot depend on module order.
+        paths_by_key: dict[str, list[str]] = {}
         for module_path in collapsed:
-            if module_path in exact_index:
+            paths_by_key.setdefault(_casing_key(module_path), []).append(module_path)
+        rename_by_path: dict[str, Metadata] = {}
+        unlisted_graph_keys: set[str] | None = None
+        for key, competing_paths in paths_by_key.items():
+            if all(path in exact_index for path in competing_paths):
                 continue
-            candidates = lowercase_index.get(module_path.lower(), [])
+            candidates = lowercase_index.get(key, [])
             if len(candidates) != 1:
                 continue
             entry = candidates[0]
-            plan = rename_plans.get(id(entry))
-            if plan is None:
-                rename_plans[id(entry)] = (entry, [module_path])
-            else:
-                plan[1].append(module_path)
-
-        rename_by_path: dict[str, Metadata] = {}
-        for entry, competing_paths in rename_plans.values():
-            winner = self._resolve_casing_competition(entry, competing_paths, collapsed)
-            if winner is not None:
+            # go list -json all only reports modules with packages in this
+            # build; a module graph path missing from the batch that shares
+            # the entry's casing key is a distinct module owning the entry.
+            if unlisted_graph_keys is None:
+                unlisted_graph_keys = {
+                    _casing_key(path)
+                    for project_path, disable_workspace in module_graph_dirs
+                    for path in self._module_graph_paths(
+                        project_path, disable_workspace
+                    )
+                    if path not in collapsed
+                }
+            if key in unlisted_graph_keys:
+                logger.info(
+                    "Existing entry %s belongs to a module graph module outside "
+                    "this package listing; no case variant consumes it",
+                    entry.name,
+                )
+                continue
+            winner = self._resolve_casing_competition(
+                entry, competing_paths, observed_versions
+            )
+            if winner is not None and winner not in exact_index:
                 rename_by_path[winner] = entry
 
         for module_path, module_data in collapsed.items():
@@ -458,9 +549,13 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                     exact_entry.version = module_data.get("Version")
                 continue
             if module_path in rename_by_path:
-                self._rename_merge_entry(rename_by_path[module_path], module_data)
+                self._rename_merge_entry(
+                    rename_by_path[module_path],
+                    module_data,
+                    replaced=module_path in replaced_paths,
+                )
                 continue
-            candidates = lowercase_index.get(module_path.lower(), [])
+            candidates = lowercase_index.get(_casing_key(module_path), [])
             if len(candidates) > 1:
                 logger.warning(
                     "Go module %s matches %d existing entries that differ only "
@@ -471,17 +566,48 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 )
             metadata.append(self._new_module_entry(module_data))
 
+    @staticmethod
+    def _collapse_batch(
+        module_data_list: list[dict[str, Any]],
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]], set[str]]:
+        """Collapse a batch by exact Path with a field merge.
+
+        The written Version is the last non-null one observed for the path
+        and Dir comes from the latest record, so a Main record that omits
+        Version never erases a version observed earlier. Every version
+        observed for a path is recorded, so the casing competition does not
+        depend on the order duplicate records arrive in. A path is replaced
+        when any of its records carries a Replace key.
+        """
+        collapsed: dict[str, dict[str, Any]] = {}
+        observed_versions: dict[str, set[str]] = {}
+        replaced_paths: set[str] = set()
+        for module_data in module_data_list:
+            module_path = module_data["Path"]
+            version = module_data.get("Version")
+            previous = collapsed.get(module_path)
+            if version is None and previous is not None:
+                previous_version = previous.get("Version")
+                if previous_version is not None:
+                    module_data = {**module_data, "Version": previous_version}
+            collapsed[module_path] = module_data
+            if version:
+                observed_versions.setdefault(module_path, set()).add(version)
+            if module_data.get("Replace") is not None:
+                replaced_paths.add(module_path)
+        return collapsed, observed_versions, replaced_paths
+
     def _resolve_casing_competition(
         self,
         entry: Metadata,
         competing_paths: list[str],
-        collapsed: dict[str, dict[str, Any]],
+        observed_versions: dict[str, set[str]],
     ) -> str | None:
         """Return the one module allowed to consume a case-colliding entry.
 
-        When several distinct go list modules share the lowercase form of
-        one entry, the module whose version equals the entry's version wins;
-        if that does not resolve uniquely, no module consumes the entry, so
+        When several distinct go list modules share the casing key of one
+        entry, the module that was observed at the entry's version wins; if
+        that does not resolve uniquely, no module consumes the entry, so
         discovery order can never decide which module claims the entry.
         """
         if len(competing_paths) == 1:
@@ -489,14 +615,13 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         version_equal_paths = [
             path
             for path in competing_paths
-            if (version := collapsed[path].get("Version"))
-            and entry.version
-            and version == entry.version
+            if entry.version and entry.version in observed_versions.get(path, set())
         ]
         if len(version_equal_paths) == 1:
             return version_equal_paths[0]
         competing_modules = ", ".join(
-            "%s (version %s)" % (path, collapsed[path].get("Version"))
+            "%s (version %s)"
+            % (path, ", ".join(sorted(observed_versions.get(path, set()))) or None)
             for path in sorted(competing_paths)
         )
         logger.warning(
@@ -509,15 +634,20 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
         )
         return None
 
-    def _rename_merge_entry(self, entry: Metadata, module_data: dict[str, Any]) -> None:
+    def _rename_merge_entry(
+        self, entry: Metadata, module_data: dict[str, Any], replaced: bool
+    ) -> None:
         """Rename an entry to the canonical go list module path.
 
-        Attribution (license and copyright) is cleared only when both the
+        Attribution (license and copyright) is cleared when both the
         existing and incoming versions are non-empty and different: an
         absent or empty version means unknown, not conflicting, so curated
         replacement entries (whose version defaults to empty) never lose
         attribution — but a row that now claims another version must not
-        keep a license pinned to the old one.
+        keep a license pinned to the old one. Attribution is also cleared
+        when go list reports the module as replaced: its directory holds
+        the replacement's code, and the source scanner only rescans rows
+        with empty attribution.
         """
         module_path = module_data["Path"]
         previous_name = entry.name
@@ -540,6 +670,17 @@ class GoPkgMetadataCollectionStrategy(MetadataCollectionStrategy):
                 incoming_version,
                 previous_name,
                 previous_version,
+            )
+            entry.license = []
+            entry.copyright = []
+        elif replaced:
+            logger.warning(
+                "Go module %s is replaced and its source points at the "
+                "replacement; renamed existing entry %s to the canonical "
+                "module path and cleared its license and copyright "
+                "attribution so the replacement source is scanned",
+                module_path,
+                previous_name,
             )
             entry.license = []
             entry.copyright = []
